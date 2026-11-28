@@ -7,6 +7,7 @@ import { must, useInvalidate, useMarkets, useMe, useProfiles } from "@/lib/hooks
 import { fmtDate } from "@/lib/format";
 import type { Profile } from "@/lib/types";
 import { Empty, Section } from "@/components/ui";
+import DataHealth from "@/components/DataHealth";
 
 export default function AdminPage() {
   const { data: me } = useMe();
@@ -14,6 +15,7 @@ export default function AdminPage() {
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-bold">Admin</h1>
+      <Section title="Data health"><DataHealth /></Section>
       <Users />
       <SuggestedMarkets />
       <AsanaSync />

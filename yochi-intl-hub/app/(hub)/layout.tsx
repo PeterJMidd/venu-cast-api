@@ -8,6 +8,7 @@ import { useMe } from "@/lib/hooks";
 import ActionDrawer from "@/components/ActionDrawer";
 
 const NAV = [
+  { href: "/me", label: "My work" },
   { href: "/", label: "Overview" },
   { href: "/briefing", label: "Briefing" },
   { href: "/reviews", label: "Reviews" },
@@ -48,7 +49,10 @@ export default function HubLayout({ children }: { children: React.ReactNode }) {
               </Link>
             ))}
           </nav>
-          <div className="ml-auto flex items-center gap-3 text-xs text-gray-500">
+          <form className="ml-auto hidden md:block" onSubmit={(e) => { e.preventDefault(); const q = (new FormData(e.currentTarget).get("q") as string ?? "").trim(); if (q) router.push(`/search?q=${encodeURIComponent(q)}`); }}>
+            <input name="q" placeholder="Search…" aria-label="Search the Hub" className="w-40 rounded-md border border-gray-300 px-2 py-1 text-sm focus:w-56 focus:border-brand-500 focus:outline-none" />
+          </form>
+          <div className="flex items-center gap-3 text-xs text-gray-500">
             <span className="hidden sm:inline">{me?.full_name ?? me?.email}</span>
             <button onClick={async () => { await sb().auth.signOut(); router.replace("/login"); }}
               className="rounded border border-gray-300 px-2 py-1 hover:bg-gray-50">Sign out</button>
