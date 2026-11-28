@@ -137,6 +137,23 @@ export async function runFeeCheck(db: Db, monthsBack = 6) {
       }, { onConflict: "invoice_number,period,outlet" });
       stats.store_lines++;
     }
+    // each royalty invoice into the invoice register, so unpaid royalties show in money to collect
+    const royaltyInvs = new Map<string, { h: Inv; periods: Set<string>; outlets: Set<string> }>();
+    for (const [period, list] of byPeriod) for (const x of list) {
+      const r = royaltyInvs.get(x.inv.invoicenumber) ?? { h: x.inv, periods: new Set<string>(), outlets: new Set<string>() };
+      r.periods.add(period); if (x.p.outlet) r.outlets.add(x.p.outlet);
+      royaltyInvs.set(x.inv.invoicenumber, r);
+    }
+    for (const [num_, r] of royaltyInvs) {
+      const periods = [...r.periods].sort();
+      await db.from("fee_invoices").upsert({
+        invoice_number: num_, market_id: m.id, contact: r.h.contact_name, invoice_date: r.h.d, due_date: r.h.dued ?? null,
+        status: STATUS_NAMES[Number(r.h.status)] ?? String(r.h.status), kind: "royalty", period: `${periods[periods.length - 1]}-01`,
+        currency: r.h.currencycode, subtotal: num(r.h.sub), paid: num(r.h.paid), credited: num(r.h.credited), outstanding: num(r.h.due),
+        account: "Royalty income", description: `Royalty ${periods.join(", ")}${r.outlets.size ? ` - ${[...r.outlets].join(", ")}` : ""}`.slice(0, 500),
+        checked_at: new Date().toISOString(),
+      });
+    }
     const months = new Set<string>([...byPeriod.keys(), ...[...sales.entries()].filter(([, v]) => v > 1000).map(([k]) => k)]);
     for (const period of [...months].sort()) {
       if (period < from.slice(0, 7) || period > ym(today)) continue;

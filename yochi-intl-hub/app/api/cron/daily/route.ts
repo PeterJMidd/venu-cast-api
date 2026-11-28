@@ -5,6 +5,7 @@ import { sbAdmin } from "@/lib/supabase/server";
 import { runAgent } from "@/lib/agent";
 import { signedInIds } from "@/lib/people";
 import { runFeeCheck } from "@/lib/feecheck";
+import { computeInterest } from "@/lib/lateinterest";
 import { runRecharges } from "@/lib/recharges";
 import { runWht } from "@/lib/wht";
 import { refreshFirms } from "@/lib/firms";
@@ -58,6 +59,7 @@ export async function GET(req: Request) {
     try {
       const fc = await runFeeCheck(db);
       stats.fee_problems = fc.problems;
+      await computeInterest(db);   // days late + interest on unpaid fee and royalty invoices
     } catch (e) {
       console.error("[daily] fee check failed", e instanceof Error ? e.message : e);
     }
