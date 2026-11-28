@@ -5,6 +5,7 @@ import { sbAdmin } from "@/lib/supabase/server";
 import { runAgent } from "@/lib/agent";
 import { signedInIds } from "@/lib/people";
 import { runFeeCheck } from "@/lib/feecheck";
+import { runRecharges } from "@/lib/recharges";
 import { buildPack } from "@/lib/pnl";
 import { generateBriefing, mondayOf } from "@/lib/briefing";
 import { buildGroupReview, buildMarketReview, reviewableMarkets } from "@/lib/review";
@@ -21,7 +22,7 @@ export async function GET(req: Request) {
   if (!cronOk(req)) return NextResponse.json({ error: "unauthorised" }, { status: 401 });
   const db = sbAdmin();
   const { data: log } = await db.from("sync_log").insert({ job: "daily" }).select("id").single();
-  const stats = { events: 0, actions_raised: 0, digests: 0, routines: 0, fee_problems: 0 };
+  const stats = { events: 0, actions_raised: 0, digests: 0, routines: 0, fee_problems: 0, recharges_aged: 0 };
   try {
     const { data: n } = await db.rpc("generate_events", { p_months: 15 });
     stats.events = Number(n ?? 0);
@@ -56,6 +57,13 @@ export async function GET(req: Request) {
       stats.fee_problems = fc.problems;
     } catch (e) {
       console.error("[daily] fee check failed", e instanceof Error ? e.message : e);
+    }
+    // 2c. recharges: costs paid on a market's behalf vs recharged
+    try {
+      const rc = await runRecharges(db);
+      stats.recharges_aged = rc.aged;
+    } catch (e) {
+      console.error("[daily] recharges check failed", e instanceof Error ? e.message : e);
     }
 
     // 2c. P&L packs: on the 10th, build last month's pack (with commentary) for
