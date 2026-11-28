@@ -14,6 +14,7 @@ import { renderMarkdown } from "@/lib/markdown";
 import type { Action } from "@/lib/types";
 import { DraftCard } from "@/components/AgentPanel";
 import BulkRun from "@/components/BulkRun";
+import { GuidanceNotes, PlanVersions, type Plan } from "@/components/PlanGuidance";
 import { Empty } from "@/components/ui";
 
 type Run = { id: string; action_id: string; mode: string; status: string; output: string | null; question: string | null; created_at: string };
@@ -56,7 +57,12 @@ export default function ExecutePage() {
     refetchInterval: runs.some((r) => r.status === "running") ? 8000 : false,
   });
 
-  const planOf = (id: string) => runs.find((r) => r.action_id === id && r.mode === "propose" && r.status === "done");
+  const { data: plans = [] } = useQuery({
+    queryKey: ["action_plans", "execution"],
+    queryFn: async () => (await must(sb().from("action_plans").select("*").order("updated_at", { ascending: false }).limit(3000))) as Plan[],
+    refetchInterval: runs.some((r) => r.mode === "propose" && (r.status === "running" || r.status === "queued")) ? 8000 : false,
+  });
+  const planOf = (id: string) => plans.find((p) => p.action_id === id);
   const busyOf = (id: string) => runs.find((r) => r.action_id === id && (r.status === "running" || r.status === "queued"));
   const list = useMemo(() => actions.filter((a) => {
     if (owner === "me" ? a.assignee_id !== me?.id : owner && a.assignee_id !== owner) return false;
@@ -65,7 +71,7 @@ export default function ExecutePage() {
     if (onlyNoPlan && planOf(a.id)) return false;
     return true;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [actions, owner, market, due, onlyNoPlan, me, runs]);
+  }), [actions, owner, market, due, onlyNoPlan, me, plans]);
   const withPlan = list.filter((a) => planOf(a.id)).length;
   const draftsWaiting = drafts.filter((d) => list.some((a) => a.id === d.action_id)).length;
   const current = list[Math.min(idx, Math.max(0, list.length - 1))];
@@ -134,7 +140,7 @@ function Box({ title, md, hasPlan, children }: { title: string; md?: string; has
 }
 
 function TaskBox({ a, plan, busy, runs, drafts, open, onToggle, onNext }:
-  { a: Action; plan?: Run; busy?: Run; runs: Run[]; drafts: Draft[]; open: boolean; onToggle?: () => void; onNext?: () => void }) {
+  { a: Action; plan?: Plan; busy?: Run; runs: Run[]; drafts: Draft[]; open: boolean; onToggle?: () => void; onNext?: () => void }) {
   const { data: me } = useMe();
   const { data: markets = [] } = useMarkets();
   const { data: people = [] } = useProfiles();
@@ -144,7 +150,7 @@ function TaskBox({ a, plan, busy, runs, drafts, open, onToggle, onNext }:
   const [q, setQ] = useState("");
   const [evidence, setEvidence] = useState("");
   const [note, setNote] = useState("");
-  const s = sections(plan?.output);
+  const s = sections(plan?.body);
   const lastDone = runs.find((r) => r.mode === "execute" && r.status === "done");
   const answers = runs.filter((r) => r.mode === "research" && r.status === "done").slice(0, 3);
   const owner = people.find((p) => p.id === a.assignee_id)?.full_name ?? a.assignee_text ?? "Unassigned";
@@ -208,6 +214,10 @@ function TaskBox({ a, plan, busy, runs, drafts, open, onToggle, onNext }:
 
       {open && (
         <div className="mt-3 grid gap-3 lg:grid-cols-2">
+          <div className="space-y-2 lg:col-span-2">
+            <GuidanceNotes actionId={a.id} canEdit={canEdit} busy={!!busy} onRedo={() => agent("propose")} />
+            <PlanVersions actionId={a.id} latest={plan} canEdit={canEdit} />
+          </div>
           <Box hasPlan={!!plan} title="1. What's needed" md={pick(s, "what this needs", "how to get it done") || a.description || undefined} />
           <Box hasPlan={!!plan} title="2. Information and research" md={pick(s, "what we already know", "research", "documents found") || undefined}>
             {answers.map((r) => (

@@ -7,6 +7,7 @@ import { signedInIds } from "@/lib/people";
 import { runFeeCheck } from "@/lib/feecheck";
 import { runRecharges } from "@/lib/recharges";
 import { runWht } from "@/lib/wht";
+import { refreshFirms } from "@/lib/firms";
 import { buildPack } from "@/lib/pnl";
 import { generateBriefing, mondayOf } from "@/lib/briefing";
 import { buildGroupReview, buildMarketReview, reviewableMarkets } from "@/lib/review";
@@ -65,6 +66,12 @@ export async function GET(req: Request) {
       stats.recharges_aged = rc.aged;
     } catch (e) {
       console.error("[daily] recharges check failed", e instanceof Error ? e.message : e);
+    }
+    // 2e. firms register: fees from Xero, email frequency
+    try {
+      await refreshFirms(db);
+    } catch (e) {
+      console.error("[daily] firms refresh failed", e instanceof Error ? e.message : e);
     }
     // 2d. withholding tax certificates and claims
     try {

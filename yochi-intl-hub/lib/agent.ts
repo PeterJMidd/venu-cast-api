@@ -61,7 +61,7 @@ const FORMAT: Record<string, string> = {
   routine: `Run the routine instruction against current data and report in markdown: ## Result ## Exceptions ## Suggested next step. Be brief.`,
   lesson: `This action has just been COMPLETED. Capture how it was done so the next person (or the next market) can do it faster.
 Use search_hub first to find an existing knowledge page on the same topic; extend it rather than creating a near-duplicate.
-Then call write_knowledge ONCE with a concise section titled after the action, covering: what was needed, the steps actually taken (from the updates and agent runs), who helped (advisers, banks, partners) with contact details if known, documents used or produced (with links), how long it took, and traps or lessons. Use the market/country in the title where it matters (e.g. "Opening a US bank account (Texas)"). Facts only from the evidence; mark anything inferred.
+Then call write_knowledge ONCE with a concise section titled after the action, covering: what was needed, the steps actually taken (from the updates and agent runs), who helped (advisers, banks, partners) with contact details if known, documents used or produced (with links), how long it took, the team's guidance and corrections (TEAM GUIDANCE above - these are the most valuable lessons), and traps or lessons. Use the market/country in the title where it matters (e.g. "Opening a US bank account (Texas)"). Facts only from the evidence; mark anything inferred.
 Finish with one line saying which page you created or extended.`,
 };
 
@@ -194,15 +194,23 @@ export async function runAgent(db: Db, runId: string) {
       task = `${task}\n\nAGENT WORK ON THIS ACTION:\n${(prior ?? []).map((r) => `[${r.mode}]\n${(r.output ?? "").slice(0, 4000)}`).join("\n\n") || "(none)"}`;
     }
     if (run.mode === "execute") {
-      const { data: plan } = await db.from("agent_runs").select("output").eq("action_id", run.action_id)
-        .eq("mode", "propose").eq("status", "done").order("created_at", { ascending: false }).limit(1).maybeSingle();
-      task = `AGREED PLAN (from the last proposal):\n${plan?.output ?? "(no plan yet - make a sensible one first)"}\n\n${run.question ? `EXTRA INSTRUCTION: ${run.question}\n\n` : ""}${task}`;
+      const { data: plan } = await db.from("action_plans").select("body,source").eq("action_id", run.action_id)
+        .order("updated_at", { ascending: false }).limit(1).maybeSingle();
+      task = `AGREED PLAN (${plan?.source === "edited" ? "edited by the team - follow it" : "latest proposal"}):\n${plan?.body ?? "(no plan yet - make a sensible one first)"}\n\n${run.question ? `EXTRA INSTRUCTION: ${run.question}\n\n` : ""}${task}`;
+    }
+    if (run.mode === "propose") {
+      const { data: prev } = await db.from("action_plans").select("body,source").eq("action_id", run.action_id)
+        .order("updated_at", { ascending: false }).limit(1).maybeSingle();
+      if (prev) task = `${task}\n\nCURRENT PLAN (${prev.source === "edited" ? "edited by the team" : "previous proposal"}) - revise it; keep what the team changed unless their guidance says otherwise:\n${prev.body.slice(0, 8000)}`;
     }
 
     let finalText = await agentLoop(task, run.mode, { run, action, visibleMarkets, isAdmin, marketCode, sources }, steps, db);
     if (!finalText) finalText = "_The agent ran out of steps before finishing. Try again with a narrower request._";
     const uniq = [...new Map(sources.map((s) => [s.url ?? s.title, s])).values()].slice(0, 40);
     await db.from("agent_runs").update({ status: "done", output: finalText, sources: uniq, steps, finished_at: new Date().toISOString() }).eq("id", runId);
+    if (run.mode === "propose" && run.action_id) {
+      await db.from("action_plans").insert({ action_id: run.action_id, body: finalText, source: "agent", run_id: runId, created_by: run.created_by });
+    }
     // every plan / execution / answer is also posted on the task, so its history shows what was prepared
     if (["propose", "execute", "research"].includes(run.mode) && run.action_id) {
       const head = { propose: "Execution plan prepared by the Hub agent", execute: "Hub agent worked on this task (drafts only, nothing sent)", research: "Hub agent answered a question" }[run.mode as "propose"];
@@ -307,6 +315,16 @@ async function buildContext(db: Db, actionId: string, userId: string | null) {
     db.from("documents").select("title,doc_type,version_status,url,sharepoint_path").eq("restricted", false).or(action.market_id ? `market_id.eq.${action.market_id},market_id.is.null` : "market_id.is.null").limit(40),
     db.from("profiles").select("id,full_name,email").eq("is_active", true),
   ]);
+  const { data: guidance } = await db.from("action_guidance").select("body,created_at,created_by").eq("action_id", actionId).order("created_at");
+  let similar: { body: string; title: string }[] = [];
+  if (action.stream) {
+    const { data: peers } = await db.from("actions").select("id,title").eq("stream", action.stream).neq("id", actionId)
+      .or(action.market_id ? `market_id.eq.${action.market_id},market_id.is.null` : "market_id.is.null").limit(200);
+    if (peers?.length) {
+      const { data: g } = await db.from("action_guidance").select("action_id,body").in("action_id", peers.map((x) => x.id)).order("updated_at", { ascending: false }).limit(12);
+      similar = (g ?? []).map((x) => ({ body: x.body, title: peers.find((p) => p.id === x.action_id)?.title ?? "" }));
+    }
+  }
   const owner = people?.find((p) => p.id === action.assignee_id);
   const j = (x: unknown) => JSON.stringify(x ?? []);
   const text = `TODAY: ${new Date().toISOString().slice(0, 10)}
@@ -318,6 +336,12 @@ ACTION
 - Stream: ${action.stream ?? "general"} | Status: ${action.status} | Priority: ${action.priority} | Due: ${action.due_date ?? "none"}
 - Owner: ${owner?.full_name ?? owner?.email ?? action.assignee_text ?? "unassigned"} | Requested by: ${action.requested_by ?? "-"}
 - Asana: ${action.asana_url ?? "-"} | Source: ${action.source}
+
+TEAM GUIDANCE ON THIS TASK (follow it; it overrides your own judgement where they conflict):
+${(guidance ?? []).map((g) => `- [${g.created_at.slice(0, 10)} ${people?.find((p) => p.id === g.created_by)?.full_name ?? ""}] ${g.body}`).join("\n") || "(none yet)"}
+
+GUIDANCE THE TEAM GAVE ON SIMILAR TASKS (same market and stream - reuse what applies):
+${similar.map((g) => `- (${g.title}) ${g.body.slice(0, 600)}`).join("\n") || "(none)"}
 
 UPDATES SO FAR: ${j(comments)}
 
