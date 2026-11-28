@@ -11,6 +11,7 @@ import PrintButton from "@/components/PrintButton";
 import FeeVerification from "@/components/FeeVerification";
 import FeeSchedule from "@/components/FeeSchedule";
 import WhtRegister from "@/components/WhtRegister";
+import LateInterest from "@/components/LateInterest";
 
 type Check = {
   id: string; market_id: string; period: string; fee_type: string; currency: string | null; partner_sales: number | null;
@@ -160,6 +161,10 @@ export default function FeesPage() {
           Singapore and UK sales come from their own Xero; Texas from Toast. South East Asia, Florida and Hong Kong have no sales feed yet, so only the invoice maths and payment are checked.
           A 10% credit on Singapore invoices is the withholding tax; make sure each WHT certificate is on file.
         </p>
+      </Section>
+
+      <Section title="Overdue invoices and late-payment interest">
+        <LateInterest />
       </Section>
 
       <Section title="Fee terms vs the signed agreements">
