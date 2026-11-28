@@ -59,6 +59,9 @@ export default function DataHealth() {
       if (unverified.length) out.push({ key: "fees", title: `Agreement fee terms not yet verified (${unverified.length})`,
         why: "These came from the August tax plan. Check each against the executed agreement (the task agent can read it).",
         items: [...new Set(unverified.map((f) => f.market_id))].map((id) => ({ label: `${name(id)?.name}: ${unverified.filter((f) => f.market_id === id).map((f) => f.fee_type.replace("_", " ")).join(", ")}`, href: `/markets/${name(id)?.code}` })) });
+      const { data: nocopy } = await s.from("events").select("id,title,starts_on,market_id,obligations!inner(needs_copy)").eq("status", "filed").is("document_id", null).eq("obligations.needs_copy", true);
+      if (nocopy?.length) out.push({ key: "nocopy", title: "Filings marked filed with no copy on file", why: "Attach the lodged return, receipt or declaration on the Registers page so there is evidence.",
+        items: (nocopy as { title: string; starts_on: string; market_id: string | null }[]).map((e) => ({ label: `${name(e.market_id)?.code ?? "Group"}: ${e.title} (due ${e.starts_on})`, href: "/registers#filings" })) });
       const pending = contacts as { id: string; full_name: string }[];
       if (pending.length) out.push({ key: "contacts", title: "Contacts suggested from email, awaiting approval", why: "Approve or delete them on the Contacts page.",
         items: pending.map((c) => ({ label: c.full_name, href: "/contacts" })) });

@@ -2,14 +2,16 @@
 // posts to 835 Withholding Tax Receivable is a deduction a partner withheld; each
 // needs its certificate on file and the credit claimed in the same Australian
 // income year (FITO cannot be carried forward). Missing certificates older than
-// 45 days, and unclaimed credits close to 30 June, become issues.
+// past the S45 filing date (+14 days), and unclaimed credits close to 30 June, become issues.
 import type { sbAdmin } from "./supabase/server";
 import { lakeQuery } from "./lake";
+import { certificateDue } from "./whtdates";
 
 type Db = ReturnType<typeof sbAdmin>;
 const YOCHI_IP = 15;
 const WHT_ACCOUNT = "835";
-const CERT_DAYS = 45;
+const GRACE_DAYS = 14;
+
 const MONTHS: Record<string, number> = { january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12 };
 const num = (v: unknown) => (v == null || v === "" ? 0 : Number(v));
 
@@ -52,6 +54,20 @@ export async function runWht(db: Db) {
 
   // issues, per market
   const { data: items } = await db.from("wht_items").select("*");
+
+  // a certificate on file is the copy of that month's S45 filing in the compliance register
+  for (const i of (items ?? []).filter((x) => x.certificate_status === "received" && x.certificate_url && x.market_id)) {
+    const y = Number(String(i.txn_date).slice(0, 4)), mo = Number(String(i.txn_date).slice(5, 7));
+    const s45 = new Date(Date.UTC(y, mo + 1, 15)).toISOString().slice(0, 10);
+    const { data: ev } = await db.from("events").select("id,document_id,status,obligations!inner(title)").eq("market_id", i.market_id)
+      .eq("starts_on", s45).ilike("obligations.title", "%S45%").maybeSingle();
+    if (!ev || ev.document_id) continue;
+    const { data: doc } = await db.from("documents").insert({ market_id: i.market_id, title: `S45 withholding certificate — ${i.credit_note}${i.outlet ? ` (${i.outlet})` : ""}`,
+      doc_type: "declaration", version_status: "final", kind: "link", url: i.certificate_url, doc_date: i.txn_date, counterparty: "IRAS",
+      notes: i.certificate_ref ? `Reference ${i.certificate_ref}` : null }).select("id").single();
+    if (doc) await db.from("events").update({ document_id: doc.id, status: "filed", filed_on: ev.status === "filed" ? undefined : i.txn_date,
+      reference: i.certificate_ref ?? null, filed_by: i.updated_by ?? "WHT register" }).eq("id", ev.id);
+  }
   const today = new Date();
   const todayS = today.toISOString().slice(0, 10);
   const fy = incomeYear(todayS);
@@ -60,12 +76,12 @@ export async function runWht(db: Db) {
   for (const m of markets ?? []) {
     const mine = (items ?? []).filter((i) => i.market_id === m.id);
     if (!mine.length) continue;
-    const late = mine.filter((i) => i.certificate_status !== "received" && (today.getTime() - new Date(`${i.txn_date}T00:00:00Z`).getTime()) / 86400_000 > CERT_DAYS);
+    const late = mine.filter((i) => i.certificate_status !== "received" && certificateDue(i.txn_date) < todayS);
     stats.missing += mine.filter((i) => i.certificate_status !== "received").length;
     const sum = (l: typeof mine) => l.reduce((a, i) => a + Number(i.amount_aud), 0);
     await issue(db, `wht:${m.code}:certificates`, m.id,
       `${m.name}: ${late.length} withholding tax certificate${late.length === 1 ? "" : "s"} not on file`,
-      `Withholding tax of AUD ${Math.round(sum(late)).toLocaleString()} was deducted more than ${CERT_DAYS} days ago with no certificate recorded: ${late.map((i) => `${i.credit_note} (${i.outlet ?? ""} ${i.period?.slice(0, 7) ?? ""}, ${i.currency ?? ""} ${Math.round(Number(i.amount_ccy ?? 0)).toLocaleString()})`).join(", ")}. Ask the partner for the certificate (Singapore: copy of the IRAS S45 filing and payment), then record it on the Fees page. Without it the foreign income tax offset can be challenged.`,
+      `Withholding tax of AUD ${Math.round(sum(late)).toLocaleString()} is past its filing date (15th of the second month after the deduction, plus ${GRACE_DAYS} days) with no certificate recorded: ${late.map((i) => `${i.credit_note} (${i.outlet ?? ""} ${i.period?.slice(0, 7) ?? ""}, ${i.currency ?? ""} ${Math.round(Number(i.amount_ccy ?? 0)).toLocaleString()})`).join(", ")}. Ask the partner for the certificate (Singapore: copy of the IRAS S45 filing and payment), then record it on the Fees page. Without it the foreign income tax offset can be challenged.`,
       "medium", late.length > 0);
     const unclaimed = mine.filter((i) => i.income_year === fy && !i.claimed);
     stats.unclaimed_aud += sum(unclaimed);
@@ -86,6 +102,16 @@ export async function updateWht(db: Db, creditNote: string, change: Record<strin
   }
   for (const k of ["certificate_url", "certificate_ref", "note"] as const) if (change[k] !== undefined) patch[k] = change[k] ? String(change[k]).slice(0, 1000) : null;
   if (change.claimed !== undefined) patch.claimed = !!change.claimed;
+  if (change.suggestion === "accept" || change.suggestion === "dismiss") {
+    const { data: cur } = await db.from("wht_items").select("suggestion").eq("org", YOCHI_IP).eq("credit_note", creditNote).single();
+    const sg = cur?.suggestion as { url?: string | null; reference?: string | null; title?: string | null } | null;
+    if (change.suggestion === "accept" && sg) {
+      patch.certificate_status = "received";
+      if (sg.url) patch.certificate_url = sg.url;
+      if (sg.reference || sg.title) patch.certificate_ref = (sg.reference || sg.title)!.slice(0, 200);
+    }
+    patch.suggestion = null;
+  }
   if (typeof patch.certificate_url === "string" && !/^https:\/\//.test(patch.certificate_url)) throw new Error("Certificate link must start with https://");
   const { error } = await db.from("wht_items").update(patch).eq("org", YOCHI_IP).eq("credit_note", creditNote);
   if (error) throw new Error(error.message);
