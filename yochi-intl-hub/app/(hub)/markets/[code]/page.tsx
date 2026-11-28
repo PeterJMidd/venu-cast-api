@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import MoneyOwed from "@/components/MoneyOwed";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { addDays, formatISO } from "date-fns";
@@ -139,6 +140,9 @@ function MarketView({ market, children_, parent }: { market: Market; children_: 
               ))}
             </ul>
           )}
+        </Section>
+        <Section title="Money to collect">
+          <MoneyOwed marketId={market.id} />
         </Section>
         <Section title="Agreement fees" action={<span className="text-[11px] text-gray-400">checked monthly vs invoices</span>}>
           {fees.length === 0 ? <Empty>No fee terms captured yet.</Empty> : (

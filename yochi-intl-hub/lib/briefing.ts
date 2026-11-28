@@ -16,7 +16,7 @@ export async function generateBriefing(db: Db, weekStart = mondayOf()) {
   const since = new Date(new Date(weekStart).getTime() - 7 * 86400_000).toISOString();
   const today = new Date().toISOString().slice(0, 10);
   const in14 = new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10);
-  const [{ data: markets }, { data: done }, { data: open }, { data: issues }, { data: emails }, { data: events }, { data: fees }, { data: people }] = await Promise.all([
+  const [{ data: markets }, { data: done }, { data: open }, { data: issues }, { data: emails }, { data: events }, { data: fees }, { data: people }, { data: unpaidFees }, { data: unbilled }, { data: recharges }] = await Promise.all([
     db.from("markets").select("id,code,name,stage,rag,partner_name,summary,next_milestone,next_milestone_date").eq("is_active", true).eq("confirmed", true).order("sort"),
     db.from("actions").select("title,market_id,completed_at,assignee_id").eq("status", "done").gte("completed_at", since),
     db.from("actions").select("title,market_id,due_date,assignee_id,priority,requested_by").not("status", "in", "(done,cancelled)").lte("due_date", in14).order("due_date"),
@@ -25,6 +25,9 @@ export async function generateBriefing(db: Db, weekStart = mondayOf()) {
     db.from("events").select("title,starts_on,market_id").gte("starts_on", today).lte("starts_on", in14).order("starts_on"),
     db.from("fee_checks").select("market_id,period,status,notes,outstanding,currency").in("status", ["missing", "variance", "overdue"]),
     db.from("profiles").select("id,full_name").eq("is_active", true),
+    db.from("fee_invoices").select("invoice_number,market_id,currency,outstanding,due_date,description").gt("outstanding", 0),
+    db.from("fee_schedule").select("market_id,label,amount,billed,currency,due_rule,status,state").eq("is_current", true).eq("pattern", "one_off").in("status", ["not_found", "part"]),
+    db.from("recharge_summary").select("market_id,label,unrecovered,aged_60,overdue_invoices,overdue_amount").gt("unrecovered", 1000),
   ]);
   const mk = (id: string | null) => markets?.find((m) => m.id === id)?.code ?? "GROUP";
   const who = (id: string | null) => people?.find((p) => p.id === id)?.full_name ?? "unassigned";
@@ -38,6 +41,11 @@ export async function generateBriefing(db: Db, weekStart = mondayOf()) {
     email_updates: (emails ?? []).map((c) => ({ from: c.author_text, on: (c.actions as unknown as { title: string })?.title, text: c.body.slice(0, 400) })),
     dates_next_14_days: (events ?? []).map((e) => `${e.starts_on} [${mk(e.market_id)}] ${e.title}`),
     fee_problems: (fees ?? []).map((f) => ({ ...f, market_id: mk(f.market_id) })),
+    money_to_collect: {
+      unpaid_fee_invoices: (unpaidFees ?? []).map((f) => ({ ...f, market_id: mk(f.market_id), overdue: !!f.due_date && f.due_date < today })),
+      agreement_fees_not_billed: (unbilled ?? []).filter((f) => !f.state).map((f) => ({ ...f, market_id: mk(f.market_id) })),
+      costs_not_recharged_aud: (recharges ?? []).map((r) => ({ ...r, market_id: r.market_id ? mk(r.market_id) : "Yochi IP" })),
+    },
   };
 
   const client = new Anthropic();
@@ -53,6 +61,7 @@ export async function generateBriefing(db: Db, weekStart = mondayOf()) {
       content: `Write the update for the week of ${weekStart} from this Hub snapshot:\n${JSON.stringify(snapshot).slice(0, 150000)}\n\nMarkdown, exactly these sections:
 ## The week in brief (3-5 bullets: the most important moves)
 ## Market by market (one line per market with anything happening: stage, what moved, what's next; skip markets with nothing new)
+## Money to collect (2-4 bullets from money_to_collect: overdue fee invoices, agreement fees not billed, costs not recharged; amounts with currency; skip if empty)
 ## Needs a decision or attention (numbered; overdue items, high issues, fee problems, anything asked by Janine)
 ## Coming up (next 14 days)
 Do not invent anything not in the snapshot.`,

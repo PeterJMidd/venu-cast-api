@@ -139,6 +139,19 @@ export async function GET(req: Request) {
     const todayIso = iso(today);
     const in7 = iso(new Date(today.getTime() + 7 * 86400_000));
     const since = new Date(today.getTime() - 86400_000).toISOString();
+    // money to collect (admins only): overdue fee invoices, aged recharges, overdue recharge invoices
+    const [{ data: lateFees }, { data: rcs }] = await Promise.all([
+      db.from("fee_invoices").select("invoice_number,market_id,currency,outstanding,due_date").gt("outstanding", 0).lt("due_date", todayIso),
+      db.from("recharge_summary").select("market_id,label,unrecovered,aged_60,overdue_invoices,overdue_amount"),
+    ]);
+    const moneyRows = [
+      ...(lateFees ?? []).map((f) => `${esc(name(f.market_id))}: fee invoice ${esc(f.invoice_number)} unpaid, ${esc(f.currency ?? "")} ${Math.round(Number(f.outstanding)).toLocaleString("en-AU")} (due ${f.due_date})`),
+      ...(rcs ?? []).filter((r) => Number(r.aged_60) >= 5000).map((r) => `${esc(r.market_id ? name(r.market_id) : "Yochi IP")}: AUD ${Math.round(Number(r.aged_60)).toLocaleString("en-AU")} of costs not recharged after 60 days`),
+      ...(rcs ?? []).filter((r) => r.overdue_invoices > 0).map((r) => `${esc(r.market_id ? name(r.market_id) : "Yochi IP")}: ${r.overdue_invoices} recharge invoice${r.overdue_invoices === 1 ? "" : "s"} overdue (${Math.round(Number(r.overdue_amount)).toLocaleString("en-AU")})`),
+    ];
+    const moneyBlock = moneyRows.length
+      ? `<p style="font-size:13px;font-weight:600;margin:14px 0 4px">Money to collect (${moneyRows.length})</p><ul style="font-size:12px;margin:0;padding-left:18px">${moneyRows.slice(0, 20).map((r) => `<li>${r}</li>`).join("")}</ul>`
+      : "";
 
     for (const p of people ?? []) {
       if (!active.has(p.id)) continue;
@@ -166,7 +179,7 @@ export async function GET(req: Request) {
 
       const html = wrap(`Good morning${p.full_name ? `, ${p.full_name.split(" ")[0]}` : ""} — what needs doing`,
         block("Overdue — yours", late, true) + block("Due in the next 7 days — yours", week) + block("New for you since yesterday", fresh) +
-        block("Overdue across your markets (others)", allLate.slice(0, 15), true) + snapshot);
+        block("Overdue across your markets (others)", allLate.slice(0, 15), true) + (p.role === "admin" ? moneyBlock : "") + snapshot);
       try {
         await sendMail(p.email, `International Hub: ${late.length} overdue, ${week.length} due this week`, html);
         stats.digests++;

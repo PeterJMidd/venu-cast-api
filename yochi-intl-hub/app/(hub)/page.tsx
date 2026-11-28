@@ -8,6 +8,7 @@ import { STAGES, dueState, fmtDate, isOpen } from "@/lib/format";
 import ActionList from "@/components/ActionList";
 import NewActionModal from "@/components/NewActionModal";
 import Dashboard from "@/components/Dashboard";
+import MoneyOwed from "@/components/MoneyOwed";
 import { Empty, Kpi, Progress, Rag, Section } from "@/components/ui";
 
 const BOARD = ["pipeline", "negotiating", "due_diligence", "signed", "setting_up", "trading"] as const;
@@ -81,6 +82,10 @@ export default function Overview() {
       )}
 
       <Dashboard markets={markets} actions={actions} checklist={checklist} people={people} />
+
+      <Section title="Money to collect">
+        <MoneyOwed />
+      </Section>
 
       <Section title="Markets by stage">
         <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-6">
