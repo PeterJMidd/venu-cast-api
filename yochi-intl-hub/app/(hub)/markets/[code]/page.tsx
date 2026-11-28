@@ -14,6 +14,7 @@ import ActionList from "@/components/ActionList";
 import DocLink from "@/components/DocLink";
 import Stores from "@/components/Stores";
 import PrintButton from "@/components/PrintButton";
+import Timeline from "@/components/Timeline";
 import NewActionModal from "@/components/NewActionModal";
 import { Empty, Pill, Progress, Rag, Section } from "@/components/ui";
 
@@ -182,6 +183,9 @@ function MarketView({ market, children_, parent }: { market: Market; children_: 
           )}
         </Section>
       </div>
+      <Section title="History">
+        <Timeline marketId={market.id} />
+      </Section>
       {showNew && <NewActionModal marketId={market.id} onClose={() => setShowNew(false)} />}
     </div>
   );
