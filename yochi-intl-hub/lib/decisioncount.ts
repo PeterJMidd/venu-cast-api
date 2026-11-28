@@ -1,6 +1,7 @@
 // Server-side summary of what is waiting for a decision (the Decisions page's sources),
 // for the weekly briefing and the daily digest.
 import type { sbAdmin } from "./supabase/server";
+import { isFeeNoise } from "./feenoise";
 
 type Db = ReturnType<typeof sbAdmin>;
 type F = { kind: string; title: string; decision: string | null; hub?: { next_due?: string | null } | null;
@@ -22,7 +23,7 @@ const latest = <T extends { market_id: string | null; created_at: string }>(rows
 export async function summariseDecisions(db: Db): Promise<DecisionSummary> {
   const [{ data: ov }, { data: fv }, { count: terms }, { count: props }, { count: contacts }, { data: obs }] = await Promise.all([
     db.from("obligation_verifications").select("market_id,created_at,findings").eq("status", "done"),
-    db.from("fee_verifications").select("market_id,created_at,findings").eq("status", "done"),
+    db.from("fee_verifications").select("market_id,created_at,findings,executed").eq("status", "done"),
     db.from("late_payment_terms").select("market_id", { count: "exact", head: true }).eq("status", "proposed"),
     db.from("proposals").select("id", { count: "exact", head: true }).eq("status", "pending"),
     db.from("contacts").select("id", { count: "exact", head: true }).eq("approved", false),
@@ -43,8 +44,8 @@ export async function summariseDecisions(db: Db): Promise<DecisionSummary> {
       if (f.kind === "difference") wrong.push({ market_id: r.market_id, title: f.title, hub: f.hub?.next_due ?? null, verified: f.official?.next_due ?? null });
     }
   }
-  for (const r of latest((fv ?? []) as { market_id: string | null; created_at: string; findings: F[] }[]))
-    add("Fee terms vs agreements", (r.findings ?? []).filter((f) => !f.decision && f.kind !== "match").length);
+  for (const r of latest((fv ?? []) as { market_id: string | null; created_at: string; executed: boolean | null; findings: (F & { agreement?: { rate_pct?: number | null; amount?: number | null; basis?: string | null } })[] }[]))
+    add("Fee terms vs agreements", r.executed === false ? ((r.findings ?? []).some((f) => !f.decision && f.kind !== "match") ? 1 : 0) : (r.findings ?? []).filter((f) => !isFeeNoise(f)).length);
   add("Late-payment terms", terms ?? 0);
   add("Tasks proposed from email", props ?? 0);
   add("Suggested contacts", contacts ?? 0);

@@ -106,3 +106,15 @@ test("Janine's address is matched exactly", () => {
   assert.ok(!JANINE.test("xj@etc-etc.com.au"));
   assert.ok(!JANINE.test("j@etc-etc.com.au.evil.com"));
 });
+
+// ---- Decisions: fee findings that are not decisions ----
+import { isFeeNoise } from "../lib/feenoise";
+test("fee findings: contingent clauses and interest are noise; real fees are not", () => {
+  assert.equal(isFeeNoise({ kind: "new", decision: null, agreement: { amount: null, rate_pct: null, basis: "Audit costs if understated" } }), true);
+  assert.equal(isFeeNoise({ kind: "new", decision: null, agreement: { amount: null, rate_pct: 10, basis: "Late payment interest on overdue amounts" } }), true);
+  assert.equal(isFeeNoise({ kind: "new", decision: null, agreement: { amount: 250000, rate_pct: null, basis: "Thailand Territory Fee" } }), false);
+  assert.equal(isFeeNoise({ kind: "new", decision: null, agreement: { amount: null, rate_pct: 3.5, basis: "Net Revenue of sub-franchised stores" } }), false);
+  assert.equal(isFeeNoise({ kind: "difference", decision: null, agreement: { amount: null, rate_pct: 4, basis: "Net Sales" } }), false);
+  assert.equal(isFeeNoise({ kind: "match", decision: null }), true);
+  assert.equal(isFeeNoise({ kind: "new", decision: "accept by x", agreement: { amount: 1, rate_pct: null } }), true);
+});

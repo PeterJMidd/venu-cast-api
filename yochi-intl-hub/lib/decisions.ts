@@ -7,6 +7,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { sb } from "@/lib/supabase/client";
 import { must } from "@/lib/hooks";
+import { isFeeNoise } from "@/lib/feenoise";
 
 export type Decision = {
   key: string; type: string; group: string; title: string; detail: string | null; market_id: string | null;
@@ -16,7 +17,7 @@ export type Decision = {
 
 type Finding = { id: string; kind: string; title: string; decision: string | null; hub: { next_due?: string | null } | null;
   official: { next_due?: string | null; note?: string | null; severity?: string; tracked?: string | null; frequency?: string | null } };
-type FeeFinding = { id: string; fee_type: string; kind: string; decision: string | null; clause: string | null; quote: string | null };
+type FeeFinding = { id: string; fee_type: string; kind: string; decision: string | null; clause: string | null; quote: string | null; agreement?: { rate_pct?: number | null; amount?: number | null; currency?: string | null; basis?: string | null } | null };
 
 const latestPer = <T extends { market_id: string | null; created_at: string }>(rows: T[]) => {
   const seen = new Set<string>();
@@ -32,7 +33,7 @@ export function useDecisions(enabled = true) {
       const s = sb();
       const [ov, fv, lt, ev, wht, props, mk, ct] = await Promise.all([
         must(s.from("obligation_verifications").select("id,market_id,created_at,status,findings").eq("status", "done")),
-        must(s.from("fee_verifications").select("id,market_id,created_at,status,findings,document_title").eq("status", "done")),
+        must(s.from("fee_verifications").select("id,market_id,created_at,status,findings,document_title,executed").eq("status", "done")),
         must(s.from("late_payment_terms").select("market_id,rate_basis,rate_pct,clause_ref").eq("status", "proposed")),
         must(s.from("events").select("id,market_id,title,starts_on,suggestion").not("suggestion", "is", null).is("document_id", null).limit(200)),
         must(s.from("wht_items").select("org,credit_note,market_id,suggestion,certificate_status").not("suggestion", "is", null).neq("certificate_status", "received").limit(200)),
@@ -60,11 +61,19 @@ export function useDecisions(enabled = true) {
           }
         }
       }
-      for (const r of latestPer(fv as { id: string; market_id: string; created_at: string; findings: FeeFinding[]; document_title: string | null }[])) {
+      for (const r of latestPer(fv as { id: string; market_id: string; created_at: string; findings: FeeFinding[]; document_title: string | null; executed: boolean | null }[])) {
+        if (r.executed === false) {   // only a draft was found: one item, not one per clause
+          if ((r.findings ?? []).some((f) => !f.decision && f.kind !== "match"))
+            out.push({ key: `fvd:${r.id}`, type: "fee", group: "Fee terms vs agreements", title: "Only a draft agreement found - fee terms can't be verified",
+              detail: `${r.document_title ?? "Draft"}. Confirm whether the agreement has been signed, then run the fee check again on the executed copy.`, market_id: r.market_id, due: null, rank: 45, href: "/fees" });
+          continue;
+        }
         for (const f of r.findings ?? []) {
-          if (f.decision || f.kind === "match") continue;
+          if (isFeeNoise(f)) continue;
+          const a = f.agreement;
+          const amt = a ? [a.rate_pct != null ? `${a.rate_pct}%` : null, a.amount != null ? `${a.currency ?? ""} ${Number(a.amount).toLocaleString()}`.trim() : null, a.basis].filter(Boolean).join(" · ") : "";
           out.push({ key: `fv:${f.id}`, type: "fee", group: "Fee terms vs agreements", title: `${{ difference: "Fee differs from the agreement", new: "Fee in agreement, not in Hub", missing: "Fee in Hub, not found in agreement" }[f.kind] ?? f.kind}: ${f.fee_type.replace("_", " ")}`,
-            detail: [f.clause, f.quote?.slice(0, 200), r.document_title && `(${r.document_title})`].filter(Boolean).join(" · ") || null, market_id: r.market_id, due: null, rank: 45, href: "/fees",
+            detail: [amt, f.clause, r.document_title && `(${r.document_title})`].filter(Boolean).join(" · ") || null, market_id: r.market_id, due: null, rank: 45, href: "/fees",
             ...(f.kind !== "missing" ? { inline: { api: "/api/admin/fee-verify/decide", run_id: r.id, finding_id: f.id, accept: "Use the agreement's", keep: "Keep the Hub's" } } : {}) });
         }
       }
