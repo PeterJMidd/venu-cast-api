@@ -118,3 +118,20 @@ test("fee findings: contingent clauses and interest are noise; real fees are not
   assert.equal(isFeeNoise({ kind: "match", decision: null }), true);
   assert.equal(isFeeNoise({ kind: "new", decision: "accept by x", agreement: { amount: 1, rate_pct: null } }), true);
 });
+
+// ---- compliance findings: labels the first runs could not express ----
+import { tidyFinding, type ObFinding } from "../lib/obligationverify";
+const finding = (title: string, frequency: string | null): ObFinding => ({ id: "x", obligation_id: null, title, kind: "new", hub: null, decision: null,
+  official: { frequency: frequency as never, next_due: null, due_rule: null, authority: null, entity: null, stream: null, entity_facts: null, source_url: null, quote: null, confidence: null, note: null } });
+test("weekly items recorded as monthly are corrected", () => {
+  const f = finding("Weekly gross receipts report to licensor", "monthly");
+  assert.equal(tidyFinding(f), true);
+  assert.equal(f.official.frequency, "weekly");
+  assert.equal(f.official.owed_by, "partner");
+});
+test("partner-delivered items are marked as owed to us; our own filings are not", () => {
+  const a = finding("Certified annual accounts to licensor", "annual"); tidyFinding(a); assert.equal(a.official.owed_by, "partner");
+  const b = finding("Partners' withholding evidence", "monthly"); tidyFinding(b); assert.equal(b.official.owed_by, "partner");
+  const c = finding("Form 941 quarterly payroll return", "quarterly"); assert.equal(tidyFinding(c), false); assert.equal(c.official.owed_by, undefined);
+  const d = { ...finding("Weekly report", "monthly"), decision: "accept" }; assert.equal(tidyFinding(d), false);
+});

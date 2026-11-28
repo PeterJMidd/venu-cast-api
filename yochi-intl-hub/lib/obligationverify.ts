@@ -311,6 +311,71 @@ Found by the compliance check on ${new Date(run.created_at).toLocaleDateString("
   return result;
 }
 
+// Labels the first runs could not express: weekly items recorded as monthly, and items
+// the partner owes us recorded as ours. Applied to undecided findings in place.
+export function tidyFinding(f: ObFinding): boolean {
+  if (f.decision || !["new", "difference", "uncertain"].includes(f.kind)) return false;
+  let changed = false;
+  if (/\bweekly\b/i.test(f.title) && f.official.frequency !== "weekly") { f.official.frequency = "weekly"; changed = true; }
+  if (!f.official.owed_by && /(\bto (the )?(licensor|franchisor|yochi ip|members)\b|\bpartners?'|\bpartner delivers\b|\bevidence (of|to)\b)/i.test(f.title)) {
+    f.official.owed_by = "partner"; changed = true;
+  }
+  return changed;
+}
+
+const Dates = z.object({
+  items: z.array(z.object({
+    finding_id: z.string(),
+    frequency: z.enum(["once", "weekly", "monthly", "quarterly", "half_yearly", "annual", "unknown"]),
+    next_due: S("next due date on or after today, YYYY-MM-DD; for a one-off with no legal date, the sensible deadline you recommend"),
+    due_rule: S("the rule in words"),
+    source_url: S("official source or our document"),
+    quote: S("exact wording"),
+    confidence: z.enum(["high", "medium", "low"]),
+    note: S("how the date was worked out, and anything to check"),
+  })),
+});
+
+// Find dates for the findings in a run that came back without one ("missing" obligations
+// and "could not confirm"), so they can be decided in one click. Updates the run in place.
+export async function fillDates(db: Db, runId: string) {
+  const { data: run } = await db.from("obligation_verifications").select("*").eq("id", runId).single();
+  if (!run) return { tidied: 0, dated: 0 };
+  const findings = (run.findings ?? []) as ObFinding[];
+  const tidied = findings.filter(tidyFinding).length;
+  const todo = findings.filter((f) => !f.decision && ["new", "uncertain"].includes(f.kind) && (!f.official.next_due || !f.official.frequency));
+  let dated = 0;
+  if (todo.length) {
+    const today = melbToday();
+    const { data: m } = run.market_id ? await db.from("markets").select("id,code,name,entities,sharepoint_folder").eq("id", run.market_id).single() : { data: null };
+    const { data: allMarkets } = await db.from("markets").select("id");
+    const steps: { tool: string; input: unknown }[] = [];
+    const sources: { kind: string; title: string; url?: string }[] = [];
+    const notes = await agentLoop(`For ${m ? `${m.name} (${m.code}; entities ${m.entities ?? "?"})` : "the Yo-Chi group (Australian entities)"}, find the due date of each obligation below. Today is ${today}.
+For each: the official rule (web_search on the authority's own site, or the clause in our agreement via search_sharepoint / read_document), our entity's facts that set the date (year end, registration date, filing frequency), the frequency, and the next due date on or after today. For a one-off with no legal date, give the deadline you recommend and say why. Quote sources. Say "could not confirm" rather than guess.
+
+${todo.map((f) => `- [${f.id}] ${f.title}${f.official.note ? ` (context: ${f.official.note.slice(0, 200)})` : ""}`).join("\n")}`,
+      "ask", { run: null, action: null, visibleMarkets: run.market_id ? [run.market_id] : (allMarkets ?? []).map((x) => x.id), isAdmin: true, marketCode: m?.code ?? null, sources }, steps, db, { maxTokens: 32000 });
+    const res = await new Anthropic().beta.messages.parse({
+      model: "claude-opus-5-5", max_tokens: 8000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+      output_config: { effort: "low", format: betaZodOutputFormat(Dates) },
+      messages: [{ role: "user", content: `Turn these notes into one item per id below (use the ids exactly; frequency "unknown" and next_due "" where the notes could not confirm). Dates YYYY-MM-DD. Only what the notes state.\n\nIDS:\n${todo.map((f) => `${f.id} = ${f.title}`).join("\n")}\n\nNOTES:\n${notes}` }],
+    });
+    for (const it of res.parsed_output?.items ?? []) {
+      const f = findings.find((x) => x.id === it.finding_id);
+      if (!f || !isDate(it.next_due) || it.frequency === "unknown") continue;
+      f.official = { ...f.official, frequency: it.frequency, next_due: it.next_due, due_rule: nz(it.due_rule) ?? f.official.due_rule,
+        source_url: nz(it.source_url) ?? f.official.source_url, quote: nz(it.quote) ?? f.official.quote, confidence: it.confidence,
+        note: [nz(it.note), f.official.note].filter(Boolean).join(" | ").slice(0, 2000) };
+      if (f.kind === "uncertain" && f.obligation_id && it.confidence !== "low") f.kind = "difference";
+      tidyFinding(f);
+      dated++;
+    }
+  }
+  if (tidied || dated) await db.from("obligation_verifications").update({ findings }).eq("id", runId);
+  return { tidied, dated, asked: todo.length };
+}
+
 // queued runs, two at a time (the agents cron calls this too)
 export async function processObligationQueue(db: Db, n = 2) {
   const { data: next } = await db.from("obligation_verifications").select("id").eq("status", "queued").order("created_at").limit(n);

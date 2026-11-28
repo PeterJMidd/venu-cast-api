@@ -99,6 +99,9 @@ export default function ComplianceVerification() {
                 <td>{run?.status === "done" && counts.map(([k, n]) => <span key={k} className={`mr-2 ${KIND[k].cls}`}>{n} {KIND[k].label.replace(/^\S+ /, "").toLowerCase()}</span>)}</td>
                 <td className="whitespace-nowrap text-right">
                   {run?.status === "done" && <button onClick={() => setOpen(isOpen ? null : g.key)} className="mr-2 text-brand-700 underline">{isOpen ? "Hide" : "Review"}</button>}
+                  {admin && run?.status === "done" && run.findings.some((f) => !f.decision && ["new", "uncertain"].includes(f.kind) && (!f.official.next_due || !f.official.frequency)) &&
+                    <button onClick={async () => { await fetch("/api/admin/compliance-verify/dates", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ run_id: run.id }) });
+                      setErr("Finding the missing dates - this takes a few minutes; reopen the review afterwards."); }} className="btn-ghost mr-1 py-0 text-[11px]">Find missing dates</button>}
                   {admin && !running && <button onClick={() => start(code)} className="btn-ghost py-0 text-[11px]">{run ? "Check again" : "Check dates"}</button>}
                 </td>
               </tr>
