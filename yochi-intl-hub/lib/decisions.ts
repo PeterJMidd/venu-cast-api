@@ -38,7 +38,7 @@ export function useDecisions(enabled = true) {
         must(s.from("wht_items").select("org,credit_note,market_id,suggestion,certificate_status").not("suggestion", "is", null).neq("certificate_status", "received").limit(200)),
         must(s.from("proposals").select("id,market_id,title,reason,suggested_due,priority").eq("status", "pending").limit(300)),
         must(s.from("markets").select("id,name").eq("confirmed", false)),
-        must(s.from("contacts").select("id,full_name,organisation").eq("approved", false).limit(200)),
+        must(s.from("contacts").select("id,full_name,organisation,email,role_title,notes,contact_markets(market_id)").eq("approved", false).limit(200)),
       ]);
       const out: Decision[] = [];
       for (const r of latestPer(ov as { id: string; market_id: string | null; created_at: string; findings: Finding[] }[])) {
@@ -82,8 +82,10 @@ export function useDecisions(enabled = true) {
           rank: p.priority === "high" || p.priority === "urgent" ? 25 : 55, href: "/inbox" });
       for (const m of mk as { id: string; name: string }[])
         out.push({ key: `mk:${m.id}`, type: "market", group: "Suggested markets", title: `New market mentioned in email: ${m.name}`, detail: null, market_id: null, due: null, rank: 80, href: "/admin" });
-      for (const c of ct as { id: string; full_name: string; organisation: string | null }[])
-        out.push({ key: `ct:${c.id}`, type: "contact", group: "Suggested contacts", title: `${c.full_name}${c.organisation ? `, ${c.organisation}` : ""}`, detail: "From an email signature", market_id: null, due: null, rank: 90, href: "/contacts" });
+      for (const c of ct as { id: string; full_name: string; organisation: string | null; email: string | null; role_title: string | null; notes: string | null; contact_markets: { market_id: string }[] }[])
+        out.push({ key: `ct:${c.id}`, type: "contact", group: "Suggested contacts", title: `${c.full_name}${c.organisation ? `, ${c.organisation}` : ""}${c.email ? ` <${c.email}>` : ""}`,
+          detail: [c.role_title, c.notes].filter(Boolean).join(" · ") || "From an email signature", market_id: c.contact_markets?.[0]?.market_id ?? null, due: null, rank: 90, href: "/contacts",
+          inline: { api: "/api/admin/contacts/decide", run_id: "", finding_id: c.id, accept: "Approve", keep: "Not relevant" } });
       return out.sort((a, b) => a.rank - b.rank || (a.due ?? "9999").localeCompare(b.due ?? "9999"));
     },
   });

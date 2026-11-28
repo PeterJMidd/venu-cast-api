@@ -35,7 +35,7 @@ export default function DecisionsPage() {
     setBusy(null);
     if (!r.ok) { setErr(`${i.title}: ${j.error ?? `Error ${r.status}`}`); return; }
     setDone({ ...done, [i.key]: decision === "accept" ? (j.result ?? "done") : i.inline.keep.toLowerCase() });
-    invalidate("decisions", "obligation_verifications", "fee_verifications", "issues", "compliance_events", "obligations", "actions", "register_counts");
+    invalidate("decisions", "obligation_verifications", "fee_verifications", "issues", "compliance_events", "obligations", "actions", "register_counts", "contacts", "firms");
   }
 
   return (
