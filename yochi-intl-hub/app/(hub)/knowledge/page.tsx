@@ -8,6 +8,7 @@ import { renderMarkdown } from "@/lib/markdown";
 import type { Knowledge } from "@/lib/types";
 import { Empty } from "@/components/ui";
 import PlaybookWriter from "@/components/PlaybookWriter";
+import KnowledgeReview, { nextCheck } from "@/components/KnowledgeReview";
 
 const CATS: Record<string, string> = { playbook: "Playbook", process: "How-to", reference: "Reference", research: "Research", lesson: "Lesson learned" };
 
@@ -50,7 +51,8 @@ export default function KnowledgePage() {
                 <button onClick={() => { setSel(k.id); setEditing(null); }}
                   className={`w-full px-1 py-2 text-left ${current?.id === k.id ? "font-semibold text-brand-700" : ""}`}>
                   <div className="text-sm">{k.title}</div>
-                  <div className="text-[11px] text-gray-400">{CATS[k.category]}{k.country ? ` · ${k.country}` : ""}</div>
+                  <div className="text-[11px] text-gray-400">{CATS[k.category]}{k.country ? ` · ${k.country}` : ""}
+                    {(nextCheck(k)?.getTime() ?? Infinity) < Date.now() && <span className="text-amber-700"> · re-check due</span>}</div>
                 </button>
               </li>
             ))}
@@ -67,6 +69,7 @@ export default function KnowledgePage() {
                 </div>
                 <div className="mb-3 text-xs text-gray-400">{CATS[current.category]} · updated {fmtDate(current.updated_at.slice(0, 10))}
                   {current.tags.length > 0 && <> · {current.tags.join(", ")}</>}</div>
+                <KnowledgeReview key={current.id} k={current} canEdit={canEdit} />
                 <div className="prose-hub" dangerouslySetInnerHTML={{ __html: renderMarkdown(current.body) }} />
                 {current.sources?.length > 0 && (
                   <div className="mt-4 border-t pt-2 text-xs">
