@@ -7,6 +7,7 @@ import { fmtDate } from "@/lib/format";
 import { renderMarkdown } from "@/lib/markdown";
 import type { Knowledge } from "@/lib/types";
 import { Empty } from "@/components/ui";
+import PlaybookWriter from "@/components/PlaybookWriter";
 
 const CATS: Record<string, string> = { playbook: "Playbook", process: "How-to", reference: "Reference", research: "Research", lesson: "Lesson learned" };
 
@@ -36,6 +37,7 @@ export default function KnowledgePage() {
         </div>
         {canEdit && <button onClick={() => setEditing({ category: "process", body: "", tags: [] })} className="btn-primary">+ New page</button>}
       </div>
+      {canEdit && <PlaybookWriter onOpen={(id) => { setSel(id); setEditing(null); }} />}
       <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
         <div className="card p-3">
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search knowledge…" className="input mb-2" />

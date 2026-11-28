@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { cronOk } from "@/lib/auth";
 import { processQueue } from "@/lib/agentqueue";
+import { processKnowledgeQueue } from "@/lib/knowledgegen";
 import { sbAdmin } from "@/lib/supabase/server";
 
 export const fetchCache = "force-no-store";
@@ -10,6 +11,11 @@ export const maxDuration = 800;
 // Works through queued agent runs, a few at a time.
 export async function GET(req: Request) {
   if (!cronOk(req)) return NextResponse.json({ error: "unauthorised" }, { status: 401 });
-  const n = await processQueue(sbAdmin());
-  return NextResponse.json({ ok: true, ran: n });
+  const db = sbAdmin();
+  // playbook jobs stuck running for 20+ minutes were cut off: queue them again
+  const stale = new Date(Date.now() - 20 * 60_000).toISOString();
+  await db.from("knowledge_jobs").update({ status: "queued" }).eq("status", "running").lt("started_at", stale).lt("attempts", 2);
+  await db.from("knowledge_jobs").update({ status: "failed", error: "Timed out twice", finished_at: new Date().toISOString() }).eq("status", "running").lt("started_at", stale).gte("attempts", 2);
+  const [n, k] = await Promise.all([processQueue(db), processKnowledgeQueue(db)]);
+  return NextResponse.json({ ok: true, ran: n, playbooks: k });
 }

@@ -1,0 +1,26 @@
+import { NextResponse } from "next/server";
+import { waitUntil } from "@vercel/functions";
+import { requireUser } from "@/lib/auth";
+import { SUGGESTED, processKnowledgeQueue } from "@/lib/knowledgegen";
+import { sbAdmin } from "@/lib/supabase/server";
+
+export const fetchCache = "force-no-store";
+export const maxDuration = 800;
+
+// POST {topic, country?, market_id?} queues one playbook; POST {suggested: true} queues the suggested set.
+export async function POST(req: Request) {
+  const auth = await requireUser("member");
+  if ("error" in auth) return auth.error;
+  if (!process.env.ANTHROPIC_API_KEY) return NextResponse.json({ error: "The AI key is not configured" }, { status: 503 });
+  const b = await req.json().catch(() => ({}));
+  const db = sbAdmin();
+  const topics: { topic: string; country: string | null; market_id: string | null }[] = b.suggested
+    ? SUGGESTED.map((s) => ({ topic: s.topic, country: s.country, market_id: null }))
+    : [{ topic: String(b.topic ?? "").trim().slice(0, 500), country: b.country ? String(b.country).slice(0, 60) : null, market_id: b.market_id || null }];
+  if (!topics[0]?.topic) return NextResponse.json({ error: "Type a topic" }, { status: 400 });
+  const { data: open } = await db.from("knowledge_jobs").select("topic").in("status", ["queued", "running"]);
+  const fresh = topics.filter((t) => !(open ?? []).some((o) => o.topic === t.topic));
+  if (fresh.length) await db.from("knowledge_jobs").insert(fresh.map((t) => ({ ...t, status: "queued", created_by: auth.me.id })));
+  waitUntil(processKnowledgeQueue(db));
+  return NextResponse.json({ ok: true, queued: fresh.length });
+}

@@ -179,11 +179,12 @@ export async function scanEmailDrop(db: Db) {
   }
   if (!mails.length) return stats;
 
-  const [{ data: markets }, { data: actions }, { data: people }, { data: contacts }] = await Promise.all([
+  const [{ data: markets }, { data: actions }, { data: people }, { data: contacts }, { data: firms }] = await Promise.all([
     db.from("markets").select("id,code,name").eq("is_active", true),
     db.from("actions").select("id,title,market_id,assignee_id").not("status", "in", "(done,cancelled)").limit(600),
     db.from("profiles").select("id,email,full_name").eq("is_active", true),
     db.from("contacts").select("email"),
+    db.from("firms").select("id,email_domains"),
   ]);
   const code = (id: string | null) => markets?.find((m) => m.id === id)?.code ?? "GROUP";
   const actionList = (actions ?? []).map((a) => `${a.id} | ${code(a.market_id)} | ${a.title}`).join("\n");
@@ -282,6 +283,7 @@ export async function scanEmailDrop(db: Db) {
             await db.from("contacts").insert({
               full_name: r.contact.name, organisation: r.contact.organisation, email: r.contact.email.toLowerCase(),
               role_title: r.contact.role, approved: false, notes: `Suggested from email: ${m.subject}`,
+              firm_id: firms?.find((f) => (f.email_domains ?? []).some((d: string) => r.contact!.email.toLowerCase().endsWith(`@${d.toLowerCase()}`)))?.id ?? null,
               last_contacted: (m.received || m.created).slice(0, 10),
             });
             knownContacts.add(r.contact.email.toLowerCase());
