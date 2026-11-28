@@ -7,6 +7,7 @@ import { signedInIds } from "@/lib/people";
 import { runFeeCheck } from "@/lib/feecheck";
 import { buildPack } from "@/lib/pnl";
 import { generateBriefing, mondayOf } from "@/lib/briefing";
+import { buildGroupReview, buildMarketReview, reviewableMarkets } from "@/lib/review";
 
 export const fetchCache = "force-no-store";
 export const maxDuration = 800;
@@ -67,6 +68,14 @@ export async function GET(req: Request) {
       for (const sm of srcMarkets ?? []) {
         try { await buildPack(db, sm.id, last, null, true); } catch (e) { console.error("[daily] pnl pack", e instanceof Error ? e.message : e); }
       }
+    }
+    // monthly reviews on the 12th (after the P&L packs on the 10th): each market, then the group
+    if (mel.getUTCDate() === 12) {
+      const last = new Date(Date.UTC(mel.getUTCFullYear(), mel.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+      for (const rm of await reviewableMarkets(db)) {
+        try { await buildMarketReview(db, rm.id, last, null); } catch (e) { console.error("[daily] review", rm.code, e instanceof Error ? e.message : e); }
+      }
+      try { await buildGroupReview(db, last, null); } catch (e) { console.error("[daily] group review", e instanceof Error ? e.message : e); }
     }
     if (mel.getUTCDay() === 1) {
       try { await generateBriefing(db, mondayOf(mel)); } catch (e) { console.error("[daily] briefing", e instanceof Error ? e.message : e); }
