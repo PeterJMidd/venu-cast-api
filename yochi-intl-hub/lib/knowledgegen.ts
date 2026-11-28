@@ -68,7 +68,7 @@ Facts only from your research; mark anything you could not confirm.`,
 }
 
 // "## What changed (date)" section at the end of a re-checked page
-const CHANGED = /^## What changed[^\n]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m;
+export const CHANGED = /^## What changed[^\n]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m;
 
 // Re-check an existing playbook against current official sources and the Hub.
 // Keeps the structure and every Yo-Chi lesson; the old text goes to the version history.
