@@ -10,7 +10,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { addDays, differenceInCalendarDays, format, parseISO, startOfWeek } from "date-fns";
-import { STREAMS, dueState } from "@/lib/format";
+import { STREAMS, dueState, stageLabel } from "@/lib/format";
 import type { Action, ChecklistItem, Market, Profile } from "@/lib/types";
 
 const C = {
@@ -22,11 +22,16 @@ const seq = (pct: number) => SEQ[Math.min(SEQ.length - 1, Math.round((pct / 100)
 
 type Seg = { key: string; label: string; value: number; color: string };
 
-function Tip({ tip }: { tip: { x: number; y: number; html: React.ReactNode } | null }) {
+function Tip({ tip }: { tip: { x: number; y: number; html: React.ReactNode; wide?: boolean } | null }) {
   if (!tip) return null;
+  const w = typeof window !== "undefined" ? window.innerWidth : 1200;
+  const h = typeof window !== "undefined" ? window.innerHeight : 800;
+  const flipX = tip.x > w - (tip.wide ? 380 : 260);
+  const flipY = tip.y > h * 0.55;
   return (
-    <div className="pointer-events-none fixed z-50 max-w-xs rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs shadow-lg"
-      style={{ left: tip.x + 12, top: tip.y + 12 }}>{tip.html}</div>
+    <div className={`pointer-events-none fixed z-50 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs shadow-xl ${tip.wide ? "w-[22rem]" : "max-w-xs"}`}
+      style={{ left: flipX ? undefined : tip.x + 14, right: flipX ? w - tip.x + 14 : undefined,
+               top: flipY ? undefined : tip.y + 14, bottom: flipY ? h - tip.y + 14 : undefined }}>{tip.html}</div>
   );
 }
 
@@ -43,21 +48,23 @@ function Legend({ items }: { items: { label: string; color: string }[] }) {
 }
 
 // one horizontal stacked bar row; 2px gaps between segments, rounded ends
-function StackRow({ label, href, segs, total, max, right, onTip }:
+function StackRow({ label, href, segs, total, max, right, onTip, rowTip }:
   { label: string; href?: string; segs: Seg[]; total: number; max: number; right: string;
-    onTip: (e: React.MouseEvent | null, html?: React.ReactNode) => void }) {
+    onTip: (e: React.MouseEvent | null, html?: React.ReactNode, wide?: boolean) => void; rowTip?: () => React.ReactNode }) {
   const width = max ? (total / max) * 100 : 0;
   const shown = segs.filter((s) => s.value > 0);
   const name = <span className="block truncate">{label}</span>;
   return (
-    <div className="flex items-center gap-2 py-[3px] text-xs">
+    <div className="flex items-center gap-2 py-[3px] text-xs"
+      onMouseMove={rowTip ? (e) => onTip(e, rowTip(), true) : undefined}
+      onMouseLeave={rowTip ? () => onTip(null) : undefined}>
       <div className="w-36 shrink-0 text-[#52514e]">{href ? <Link href={href} className="hover:underline">{name}</Link> : name}</div>
       <div className="relative h-4 flex-1">
         <div className="flex h-full gap-[2px]" style={{ width: `${Math.max(width, total ? 2 : 0)}%` }}>
           {shown.map((s, i) => (
             <div key={s.key}
-              onMouseMove={(e) => onTip(e, <><b>{label}</b><br />{s.label}: {s.value} ({total ? Math.round((s.value / total) * 100) : 0}%)</>)}
-              onMouseLeave={() => onTip(null)}
+              onMouseMove={rowTip ? undefined : (e) => onTip(e, <><b>{label}</b><br />{s.label}: {s.value} ({total ? Math.round((s.value / total) * 100) : 0}%)</>)}
+              onMouseLeave={rowTip ? undefined : () => onTip(null)}
               className="h-full cursor-default"
               style={{
                 flexGrow: s.value, background: s.color,
@@ -74,8 +81,47 @@ function StackRow({ label, href, segs, total, max, right, onTip }:
 
 export default function Dashboard({ markets, actions, checklist, people }:
   { markets: Market[]; actions: Action[]; checklist: ChecklistItem[]; people: Profile[] }) {
-  const [tip, setTip] = useState<{ x: number; y: number; html: React.ReactNode } | null>(null);
-  const onTip = (e: React.MouseEvent | null, html?: React.ReactNode) => setTip(e ? { x: e.clientX, y: e.clientY, html } : null);
+  const [tip, setTip] = useState<{ x: number; y: number; html: React.ReactNode; wide?: boolean } | null>(null);
+  const onTip = (e: React.MouseEvent | null, html?: React.ReactNode, wide?: boolean) => setTip(e ? { x: e.clientX, y: e.clientY, html, wide } : null);
+
+  // full status box for a market row: checklist done / in progress / blocked / next, plus open actions
+  const marketTip = (m: Market) => {
+    const items = checklist.filter((c) => c.market_id === m.id && c.status !== "na");
+    const by = (st: string) => items.filter((c) => c.status === st);
+    const done = by("done"), prog = by("in_progress"), blocked = by("blocked");
+    const next = by("not_started").sort((a, b) => (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999") || a.sort - b.sort);
+    const acts = actions.filter((a) => a.market_id === m.id && a.status !== "done" && a.status !== "cancelled")
+      .sort((a, b) => (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999"));
+    const late = acts.filter((a) => dueState(a) === "overdue").length;
+    const pctDone = items.length ? Math.round((done.length / items.length) * 100) : 0;
+    const List = ({ title, color, rows, more }: { title: string; color: string; rows: string[]; more: number }) => rows.length ? (
+      <div className="mt-1.5">
+        <div className="flex items-center gap-1 font-semibold text-[#0b0b0b]"><span className="inline-block h-2 w-2 rounded-sm" style={{ background: color }} />{title}</div>
+        <ul className="ml-3 list-disc text-[#52514e]">{rows.map((r, i) => <li key={i} className="truncate">{r}</li>)}</ul>
+        {more > 0 && <div className="ml-3 text-[#898781]">+{more} more</div>}
+      </div>
+    ) : null;
+    const take = <T,>(arr: T[], n: number) => ({ rows: arr.slice(0, n), more: Math.max(0, arr.length - n) });
+    const d = take(done.map((c) => c.title), 4), p = take(prog.map((c) => c.title + (c.notes ? ` — ${c.notes}` : "")), 4),
+      b = take(blocked.map((c) => c.title), 3), n = take(next.map((c) => c.title), 5),
+      a = take(acts.map((x) => `${x.due_date ? format(parseISO(x.due_date), "d MMM") : "no date"} · ${x.title}`), 4);
+    return (
+      <div>
+        <div className="flex items-baseline justify-between gap-2">
+          <b className="text-sm text-[#0b0b0b]">{m.name}</b>
+          <span className="text-[#52514e]">{stageLabel(m.stage)} · {pctDone}% done</span>
+        </div>
+        <div className="text-[#898781]">{done.length} done · {prog.length} in progress · {blocked.length} blocked · {next.length} not started</div>
+        {m.next_milestone && <div className="mt-1 text-[#0b0b0b]">Next milestone: {m.next_milestone}</div>}
+        <List title={`Completed (${done.length})`} color={C.good} {...d} />
+        <List title={`In progress (${prog.length})`} color={C.progress} {...p} />
+        <List title={`Blocked (${blocked.length})`} color={C.critical} {...b} />
+        <List title="Next to do" color={C.none} {...n} />
+        <List title={`Open actions (${acts.length}${late ? `, ${late} overdue` : ""})`} color={C.warning} {...a} />
+        <div className="mt-1.5 text-[10px] text-[#898781]">Click the market name to open it.</div>
+      </div>
+    );
+  };
   const [view, setView] = useState<"chart" | "table">("chart");
 
   const shownMarkets = markets.filter((m) => m.confirmed && m.is_active);
@@ -170,7 +216,7 @@ export default function Dashboard({ markets, actions, checklist, people }:
             <Legend items={progress[0]?.segs.map((s) => ({ label: s.label, color: s.color })) ?? []} />
             {progress.map((r) => (
               <StackRow key={r.m.id} label={r.m.name} href={`/markets/${r.m.code}`} segs={r.segs} total={r.total}
-                max={Math.max(...progress.map((x) => x.total), 1)} right={`${r.pct}%`} onTip={onTip} />
+                max={Math.max(...progress.map((x) => x.total), 1)} right={`${r.pct}%`} onTip={onTip} rowTip={() => marketTip(r.m)} />
             ))}
           </div>
 

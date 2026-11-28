@@ -12,6 +12,8 @@ import { STAGES, STREAMS, dueState, fmtDate, sharepointUrl, stageLabel } from "@
 import type { ChecklistItem, Market } from "@/lib/types";
 import ActionList from "@/components/ActionList";
 import DocLink from "@/components/DocLink";
+import Stores from "@/components/Stores";
+import PrintButton from "@/components/PrintButton";
 import NewActionModal from "@/components/NewActionModal";
 import { Empty, Pill, Progress, Rag, Section } from "@/components/ui";
 
@@ -65,6 +67,7 @@ function MarketView({ market, children_, parent }: { market: Market; children_: 
             </div>
           </div>
           <div className="flex gap-2">
+            <PrintButton />
             {market.sharepoint_folder && (
               <a href={sharepointUrl(market.sharepoint_folder)!} target="_blank" rel="noreferrer" className="btn-ghost">SharePoint folder ↗</a>
             )}
@@ -97,6 +100,10 @@ function MarketView({ market, children_, parent }: { market: Market; children_: 
           </div>
         )}
       </div>
+
+      <Section title="Stores">
+        <Stores marketIds={[market.id, ...children_.map((c) => c.id)]} primaryMarketId={market.id} />
+      </Section>
 
       <Section title="End-to-end checklist">
         <Checklist items={checklist} canEdit={canEdit} />
@@ -216,6 +223,7 @@ function Checklist({ items, canEdit }: { items: ChecklistItem[]; canEdit: boolea
                       <div className={i.status === "done" ? "text-gray-400 line-through" : ""}>{i.title}</div>
                       {i.guidance && <div className="text-[11px] text-gray-400">{i.guidance}</div>}
                       {i.notes && <div className="text-[11px] text-amber-700">{i.notes}</div>}
+                      <span className="print-only text-[11px] text-gray-600">Status: {i.status.replace("_", " ")}{i.due_date ? ` · due ${i.due_date}` : ""}</span>
                     </div>
                     <select disabled={!canEdit} value={i.status} onChange={(e) => update(i.id, { status: e.target.value as ChecklistItem["status"] })}
                       className="input col-span-4 py-1 text-xs md:col-span-2">
