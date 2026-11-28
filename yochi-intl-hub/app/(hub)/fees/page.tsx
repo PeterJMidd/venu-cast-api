@@ -10,6 +10,7 @@ import { Empty, Section } from "@/components/ui";
 import PrintButton from "@/components/PrintButton";
 import FeeVerification from "@/components/FeeVerification";
 import FeeSchedule from "@/components/FeeSchedule";
+import WhtRegister from "@/components/WhtRegister";
 
 type Check = {
   id: string; market_id: string; period: string; fee_type: string; currency: string | null; partner_sales: number | null;
@@ -167,6 +168,10 @@ export default function FeesPage() {
 
       <Section title="Up-front and milestone fees: agreement vs invoices">
         <FeeSchedule />
+      </Section>
+
+      <Section title="Withholding tax and certificates">
+        <WhtRegister />
       </Section>
 
       <Section title="Royalties by store">

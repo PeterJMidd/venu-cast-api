@@ -6,6 +6,7 @@ import { runAgent } from "@/lib/agent";
 import { signedInIds } from "@/lib/people";
 import { runFeeCheck } from "@/lib/feecheck";
 import { runRecharges } from "@/lib/recharges";
+import { runWht } from "@/lib/wht";
 import { buildPack } from "@/lib/pnl";
 import { generateBriefing, mondayOf } from "@/lib/briefing";
 import { buildGroupReview, buildMarketReview, reviewableMarkets } from "@/lib/review";
@@ -64,6 +65,12 @@ export async function GET(req: Request) {
       stats.recharges_aged = rc.aged;
     } catch (e) {
       console.error("[daily] recharges check failed", e instanceof Error ? e.message : e);
+    }
+    // 2d. withholding tax certificates and claims
+    try {
+      await runWht(db);
+    } catch (e) {
+      console.error("[daily] WHT check failed", e instanceof Error ? e.message : e);
     }
 
     // 2c. P&L packs: on the 10th, build last month's pack (with commentary) for
