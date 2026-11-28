@@ -1,0 +1,108 @@
+// Regression tests for the Hub's date, money and parsing rules.
+// Run: npm test   (no database or network needed)
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { schedule } from "../lib/obligationverify";
+import { royaltyDue, interestFor } from "../lib/lateinterest";
+import { certificateDue } from "../lib/whtdates";
+import { parseRoyalty } from "../lib/feecheck";
+import { CHANGED } from "../lib/knowledgegen";
+import { JANINE } from "../lib/emailscan";
+
+// ---- compliance calendar: occurrences are counted from the anchor (month-end safe) ----
+test("quarterly from 31 Jan keeps the month end (no drift to the 30th)", () => {
+  assert.deepEqual(schedule("2027-01-31", "quarterly", "2027-01-01", "2028-01-31"),
+    ["2027-01-31", "2027-04-30", "2027-07-31", "2027-10-31", "2028-01-31"]);
+});
+test("monthly from 31 Jan clamps each month, then recovers", () => {
+  assert.deepEqual(schedule("2027-01-31", "monthly", "2027-01-01", "2027-05-31"),
+    ["2027-01-31", "2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31"]);
+});
+test("monthly over a leap February", () => {
+  assert.deepEqual(schedule("2028-01-31", "monthly", "2028-02-01", "2028-03-31"), ["2028-02-29", "2028-03-31"]);
+});
+test("half-yearly and annual", () => {
+  assert.deepEqual(schedule("2026-08-31", "half_yearly", "2026-01-01", "2027-12-31"), ["2026-08-31", "2027-02-28", "2027-08-31"]);
+  assert.deepEqual(schedule("2027-06-30", "annual", "2026-01-01", "2029-12-31"), ["2027-06-30", "2028-06-30", "2029-06-30"]);
+});
+test("weekly steps 7 days and respects the window", () => {
+  assert.deepEqual(schedule("2026-11-30", "weekly", "2026-12-01", "2026-12-21"), ["2026-12-07", "2026-12-14", "2026-12-21"]);
+});
+test("once: only inside the window", () => {
+  assert.deepEqual(schedule("2027-03-15", "once", "2027-01-01", "2027-12-31"), ["2027-03-15"]);
+  assert.deepEqual(schedule("2027-03-15", "once", "2027-04-01", "2027-12-31"), []);
+});
+test("anchor in the past: only dates from the window start", () => {
+  assert.deepEqual(schedule("2025-01-31", "quarterly", "2026-11-29", "2027-05-01"), ["2027-01-31", "2027-04-30"]);
+});
+
+// ---- royalty due dates and late-payment interest ----
+test("royalty for a sales month falls due on day N of the next month", () => {
+  assert.equal(royaltyDue("2026-10", 15), "2026-11-15");   // Texas / Florida
+  assert.equal(royaltyDue("2026-10", 7), "2026-11-07");    // Singapore
+  assert.equal(royaltyDue("2026-12", 15), "2027-01-15");   // across the year end
+  assert.equal(royaltyDue("2027-01", 31), "2027-02-28");   // clamped to the month end
+  assert.equal(royaltyDue("2027-01", 29), "2027-02-28");
+});
+test("interest: simple, compounded monthly, compounded daily", () => {
+  assert.equal(interestFor(1000, 10, "simple", 30), 8.22);            // 1000 x 10% x 30/365
+  assert.equal(interestFor(1000, 10, "simple", 365), 100);
+  assert.equal(interestFor(1000, 10, "monthly", 365), 104.71);        // (1 + 0.1/12)^12 - 1
+  assert.equal(interestFor(1000, 10, "daily", 365), 105.16);          // (1 + 0.1/365)^365 - 1
+  assert.equal(interestFor(1000, 10, null, 365), 100);                // unknown method = simple
+});
+test("interest: nothing when not late, no rate or nothing owed", () => {
+  assert.equal(interestFor(1000, 10, "monthly", 0), 0);
+  assert.equal(interestFor(1000, 10, "monthly", -5), 0);
+  assert.equal(interestFor(1000, 0, "monthly", 30), 0);
+  assert.equal(interestFor(0, 10, "monthly", 30), 0);
+});
+test("interest on the Texas October royalty (USD 25,485.10, 10% compounded monthly, 13 days)", () => {
+  const v = interestFor(25485.1, 10, "monthly", 13);
+  assert.ok(v > 90 && v < 91, `got ${v}`);  // ~ 25485.10 x ((1+0.1/12)^(13/30.4167) - 1) = 90.4
+});
+
+// ---- withholding tax certificates (Singapore S45: 15th of the 2nd month after payment, +14 days) ----
+test("certificate due dates", () => {
+  assert.equal(certificateDue("2026-10-15"), "2026-12-29");   // S45 15 Dec + 14
+  assert.equal(certificateDue("2026-11-30"), "2027-01-29");   // across the year end
+  assert.equal(certificateDue("2026-12-01"), "2027-03-01");   // S45 15 Feb + 14 = 1 Mar (non-leap)
+  assert.equal(certificateDue("2027-12-01"), "2028-02-29");   // leap year: 15 Feb + 14 = 29 Feb
+});
+
+// ---- royalty invoice descriptions ----
+test("parse a royalty line: month, outlet, sales, rate", () => {
+  const p = parseRoyalty("October 2026 Royalties Notting Hill Gate Net Sales GBP 592,779.40 @ 5%", "2026-11-03");
+  assert.deepEqual(p, { period: "2026-10", outlet: "Notting Hill Gate", basis: 592779.4, rate: 5, fx: null });
+});
+test("parse a royalty line with an FX conversion (SEA)", () => {
+  const p = parseRoyalty("September 2026 Royalties CentralWorld Net Sales THB 3,512,000 @ 4% @ 32.45 THB/USD", "2026-10-29");
+  assert.equal(p.period, "2026-09");
+  assert.equal(p.basis, 3512000);
+  assert.equal(p.rate, 4);
+  assert.equal(p.fx, 32.45);
+});
+test("a description without a month falls back to the invoice month", () => {
+  assert.equal(parseRoyalty("Royalty adjustment", "2026-11-18").period, "2026-11");
+});
+
+// ---- playbook re-check: the "What changed" note is cut out of the page ----
+test("What changed section at the end is captured and removable", () => {
+  const page = "# EIN\n## Step by step\n1. File 8822-B\n## What changed (2026-11-29)\n- Penalty wording added\n- Address confirmed\n";
+  const m = page.match(CHANGED);
+  assert.ok(m);
+  assert.match(m![1], /Penalty wording added/);
+  assert.equal(page.replace(CHANGED, "").trim(), "# EIN\n## Step by step\n1. File 8822-B");
+});
+test("What changed in the middle stops at the next section", () => {
+  const page = "## What changed (2026-11-29)\n- No changes found - every figure re-confirmed.\n## Official sources\n- irs.gov";
+  assert.equal(page.match(CHANGED)![1].trim(), "- No changes found - every figure re-confirmed.");
+});
+
+// ---- Janine's emails become tasks ----
+test("Janine's address is matched exactly", () => {
+  assert.ok(JANINE.test("j@etc-etc.com.au"));
+  assert.ok(JANINE.test("J@ETC-ETC.COM.AU"));
+  assert.ok(!JANINE.test("xj@etc-etc.com.au"));
+  assert.ok(!JANINE.test("j@etc-etc.com.au.evil.com"));
+});

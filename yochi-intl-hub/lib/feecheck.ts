@@ -22,7 +22,7 @@ const num = (v: unknown) => (v == null || v === "" ? 0 : Number(v));
 type Line = { inv: string; d: string; account_code: string; descr: string; contact: string; orig: number };
 type Inv = { invoicenumber: string; status: number; currencycode: string; sub: number; due: number; paid: number; credited: number; dued: string | null; d: string; contact_name: string; reference?: string | null };
 
-function parseRoyalty(descr: string, invDate: string) {
+export function parseRoyalty(descr: string, invDate: string) {
   const m = descr.match(/(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})\s+Royalt/i);
   const period = m ? `${m[2]}-${String(MONTHS[m[1].toLowerCase()]).padStart(2, "0")}` : invDate.slice(0, 7);
   const basis = descr.match(/Net\s+(?:Sales|Revenue)\s+(?:[A-Z]{2,3}\s?\$?|[A-Z]{0,2}\$)?\s*([\d,]+(?:\.\d+)?)/i);

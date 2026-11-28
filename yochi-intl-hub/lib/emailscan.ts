@@ -116,7 +116,7 @@ function parseMail(raw: Record<string, unknown>, f: { id: string; name: string; 
   };
 }
 
-const JANINE = /^j@etc-etc\.com\.au$/i;
+export const JANINE = /^j@etc-etc\.com\.au$/i;
 const DOC_TYPE = (name: string) =>
   /invoice|inv[-_ ]?\d/i.test(name) ? "invoice"
   : /agreement|mfa|licen[cs]e|deed|contract|term sheet|mou/i.test(name) ? "agreement"
