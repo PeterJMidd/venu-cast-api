@@ -3,7 +3,7 @@
 // One place for every register in the Hub, and the compliance filings register:
 // each statutory / tax deadline tracked to filed, with a copy of what was filed.
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { addDays, format, parseISO, subMonths } from "date-fns";
 import { sb } from "@/lib/supabase/client";
@@ -18,7 +18,9 @@ type Doc = { id: string; kind: string; url: string | null; storage_path: string 
 type Ev = { id: string; market_id: string | null; title: string; starts_on: string; status: "open" | "in_progress" | "filed" | "not_required"; filed_on: string | null;
   filed_by: string | null; reference: string | null; document_id: string | null; action_id: string | null; notes: string | null;
   obligations: { stream: string; entity: string | null; authority: string | null; evidence: string | null; needs_copy: boolean; owner_text: string | null; needs_verification: boolean; frequency: string } | null;
-  documents: Doc | null };
+  documents: Doc | null;
+  suggestion: { url: string; title: string | null; reference: string | null; filed_on: string | null; confidence: string; reason: string } | null };
+type Search = { id: string; status: string; checked: number; found: number; notes: string | null; error: string | null; created_at: string };
 
 const STATUS: Record<string, { label: string; cls: string }> = {
   open: { label: "Not started", cls: "text-gray-600" }, in_progress: { label: "In progress", cls: "text-brand-700" },
@@ -77,7 +79,7 @@ export default function RegistersPage() {
   const { data: events = [], isLoading } = useQuery({
     queryKey: ["compliance_events"],
     queryFn: async () => (await must(sb().from("events")
-      .select("id,market_id,title,starts_on,status,filed_on,filed_by,reference,document_id,action_id,notes,obligations!inner(stream,entity,authority,evidence,needs_copy,owner_text,needs_verification,frequency),documents(id,kind,url,storage_path,title,sharepoint_status)")
+      .select("id,market_id,title,starts_on,status,filed_on,filed_by,reference,document_id,action_id,notes,suggestion,obligations!inner(stream,entity,authority,evidence,needs_copy,owner_text,needs_verification,frequency),documents(id,kind,url,storage_path,title,sharepoint_status)")
       .eq("kind", "deadline").eq("obligations.needs_copy", true)
       .gte("starts_on", format(subMonths(new Date(), 24), "yyyy-MM-dd")).lte("starts_on", format(addDays(new Date(), 400), "yyyy-MM-dd"))
       .order("starts_on"))) as Ev[],
@@ -97,6 +99,32 @@ export default function RegistersPage() {
   const due30 = events.filter((e) => e.starts_on >= today && e.starts_on <= format(addDays(new Date(), 30), "yyyy-MM-dd") && !["filed", "not_required"].includes(e.status));
   const filed = events.filter((e) => e.status === "filed");
   const filedNoCopy = filed.filter((e) => !e.document_id);
+
+  const admin = me?.role === "admin";
+  const { data: search } = useQuery({
+    queryKey: ["compliance_searches"],
+    queryFn: async () => ((await must(sb().from("compliance_searches").select("*").order("created_at", { ascending: false }).limit(1))) as Search[])[0] ?? null,
+    refetchInterval: (q) => ((q.state.data as Search | null | undefined)?.status === "running" ? 6000 : false),
+  });
+  const [wasRunning, setWasRunning] = useState(false);
+  if (search?.status === "running" && !wasRunning) setWasRunning(true);
+  if (search && search.status !== "running" && wasRunning) { setWasRunning(false); invalidate("compliance_events"); }
+  const [findErr, setFindErr] = useState<string | null>(null);
+  async function findCopies() {
+    setFindErr(null);
+    const r = await fetch("/api/compliance/find", { method: "POST" });
+    if (!r.ok) setFindErr((await r.json().catch(() => ({}))).error ?? `Error ${r.status}`);
+    invalidate("compliance_searches");
+  }
+  async function acceptSuggestion(e: Ev) {
+    const sg = e.suggestion!;
+    const doc = await must(sb().from("documents").insert({ market_id: e.market_id, title: `${e.title} — due ${format(parseISO(e.starts_on), "d MMM yyyy")}`,
+      doc_type: /withholding|S45|1042|CT61/i.test(e.title) ? "declaration" : "filing", version_status: "final", kind: "link", url: sg.url,
+      doc_date: sg.filed_on, counterparty: e.obligations?.authority ?? null, notes: sg.title ? `Found by the Hub: ${sg.title}` : null }).select("id").single()) as { id: string };
+    await patch(e, { document_id: doc.id, status: "filed", filed_on: e.filed_on ?? sg.filed_on ?? e.starts_on, filed_by: e.filed_by ?? me?.full_name ?? me?.email ?? null,
+      reference: e.reference ?? sg.reference, suggestion: null });
+    if (e.action_id) await sb().from("document_links").insert({ document_id: doc.id, action_id: e.action_id });
+  }
 
   async function patch(e: Ev, change: Partial<Ev>) {
     await must(sb().from("events").update(change).eq("id", e.id));
@@ -149,6 +177,11 @@ export default function RegistersPage() {
               <button key={v} onClick={() => setView(v)} className={view === v ? "btn-primary py-0.5 text-[11px]" : "btn-ghost py-0.5 text-[11px]"}>{l}</button>))}
             <label className="ml-2 flex items-center gap-1"><input type="checkbox" checked={nocopy} onChange={(e) => setNocopy(e.target.checked)} /> Filed without a copy only</label>
             <span className="ml-auto text-gray-500">{filed.length} filed, {filed.length - filedNoCopy.length} with a copy on file</span>
+            {admin && <button onClick={findCopies} disabled={search?.status === "running"} className="btn-primary py-1 text-[11px]">{search?.status === "running" ? "Searching SharePoint… (2–5 min)" : "Find copies in SharePoint"}</button>}
+          </div>
+          <div className="no-print -mt-2 mb-2 text-right text-[11px] text-gray-500">
+            {findErr && <span className="text-red-600">{findErr}</span>}
+            {search && search.status !== "running" && !findErr && <>Last search {new Date(search.created_at).toLocaleDateString("en-AU")}: {search.status === "failed" ? `failed (${search.error})` : `checked ${search.checked}, ${search.found} cop${search.found === 1 ? "y" : "ies"} suggested`}</>}
           </div>
           {isLoading ? <p className="text-sm text-gray-400">Loading…</p> : rows.length === 0 ? <Empty>Nothing in this view.</Empty> : (
             <div className="overflow-x-auto">
@@ -159,7 +192,8 @@ export default function RegistersPage() {
                   const late = e.starts_on < today && !["filed", "not_required"].includes(e.status);
                   const o = e.obligations;
                   return (
-                    <tr key={e.id} className="align-top">
+                    <Fragment key={e.id}>
+                    <tr className="align-top">
                       <td className={`whitespace-nowrap py-1.5 ${late ? "font-semibold text-red-600" : ""}`}>{format(parseISO(e.starts_on), "d MMM yyyy")}{late && <div className="text-[10px]">overdue</div>}</td>
                       <td>{m?.name ?? "Group"}{o?.entity && <div className="text-[10px] text-gray-500">{o.entity}</div>}</td>
                       <td className="max-w-xs">{e.title}<div className="text-[10px] text-gray-500">{[o?.authority, o?.evidence && `keep: ${o.evidence}`].filter(Boolean).join(" · ")}{o?.needs_verification && <span className="ml-1 text-amber-700">date to confirm</span>}</div></td>
@@ -175,6 +209,18 @@ export default function RegistersPage() {
                         : e.status === "filed" ? <span className="text-amber-700">No copy{canWrite && <> · <button onClick={() => setAttach(e)} className="underline">attach</button></>}</span>
                         : canWrite && e.status !== "not_required" ? <button onClick={() => setAttach(e)} className="text-brand-700 underline">Attach copy</button> : "—"}</td>
                     </tr>
+                    {e.suggestion && !e.document_id && (
+                      <tr className="bg-brand-50/40"><td colSpan={8} className="px-2 py-1.5">
+                        <span className="mr-2 rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold text-brand-700">Found ({e.suggestion.confidence})</span>
+                        <a href={e.suggestion.url} target="_blank" rel="noreferrer" className="text-brand-700 underline">{e.suggestion.title ?? "Open"}</a>
+                        <span className="ml-2 text-gray-600">{e.suggestion.reason}</span>
+                        {canWrite && <span className="ml-3 inline-flex gap-1">
+                          <button onClick={() => acceptSuggestion(e)} className="btn-primary py-0 text-[11px]">Use as the copy</button>
+                          <button onClick={() => patch(e, { suggestion: null })} className="btn-ghost py-0 text-[11px]">Not it</button>
+                        </span>}
+                      </td></tr>
+                    )}
+                    </Fragment>
                   );
                 })}</tbody>
               </table>
