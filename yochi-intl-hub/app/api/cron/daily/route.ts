@@ -1,0 +1,167 @@
+import { NextResponse } from "next/server";
+import { cronOk } from "@/lib/auth";
+import { actionRow, esc, sendMail, wrap } from "@/lib/mail";
+import { sbAdmin } from "@/lib/supabase/server";
+import { runAgent } from "@/lib/agent";
+import { signedInIds } from "@/lib/people";
+import { runFeeCheck } from "@/lib/feecheck";
+import { buildPack } from "@/lib/pnl";
+import { generateBriefing, mondayOf } from "@/lib/briefing";
+
+export const fetchCache = "force-no-store";
+export const maxDuration = 800;
+export const dynamic = "force-dynamic";
+
+// 07:30 Melbourne (scheduled 20:30 UTC):
+//  1. roll recurring obligations forward into calendar events
+//  2. raise an action for each obligation entering its lead window
+//  3. send every opted-in person their daily digest
+export async function GET(req: Request) {
+  if (!cronOk(req)) return NextResponse.json({ error: "unauthorised" }, { status: 401 });
+  const db = sbAdmin();
+  const { data: log } = await db.from("sync_log").insert({ job: "daily" }).select("id").single();
+  const stats = { events: 0, actions_raised: 0, digests: 0, routines: 0, fee_problems: 0 };
+  try {
+    const { data: n } = await db.rpc("generate_events", { p_months: 15 });
+    stats.events = Number(n ?? 0);
+
+    // 2. obligations coming due -> actions (once per event)
+    const today = new Date();
+    const iso = (d: Date) => d.toISOString().slice(0, 10);
+    const { data: due } = await db.from("events")
+      .select("id, title, starts_on, market_id, obligation_id, obligations(stream, lead_days, owner_id, owner_text, description)")
+      .is("action_id", null).not("obligation_id", "is", null)
+      .gte("starts_on", iso(today)).lte("starts_on", iso(new Date(today.getTime() + 45 * 86400_000)));
+    type Ev = { id: string; title: string; starts_on: string; market_id: string | null;
+      obligations: { stream: string; lead_days: number; owner_id: string | null; owner_text: string | null; description: string | null } | null };
+    for (const e of (due ?? []) as unknown as Ev[]) {
+      const o = e.obligations;
+      if (!o) continue;
+      const days = (new Date(e.starts_on).getTime() - today.getTime()) / 86400_000;
+      if (days > o.lead_days) continue;
+      const { data: a } = await db.from("actions").insert({
+        title: e.title, description: o.description, market_id: e.market_id, stream: o.stream, due_date: e.starts_on,
+        assignee_id: o.owner_id, assignee_text: o.owner_id ? null : o.owner_text, source: "system", sync_dirty: false,
+      }).select("id").single();
+      if (a) {
+        await db.from("events").update({ action_id: a.id }).eq("id", e.id);
+        stats.actions_raised++;
+      }
+    }
+
+    // 2b. fee & royalty check (plain arithmetic over the lake; raises / clears issues)
+    try {
+      const fc = await runFeeCheck(db);
+      stats.fee_problems = fc.problems;
+    } catch (e) {
+      console.error("[daily] fee check failed", e instanceof Error ? e.message : e);
+    }
+
+    // 2c. P&L packs: on the 10th, build last month's pack (with commentary) for
+    //     every market that has a P&L source. Weekly briefing every Monday.
+    //     (The cron fires 20:30 UTC = 07:30 Melbourne the next day.)
+    const mel = new Date(Date.now() + 11 * 3600_000);
+    if (mel.getUTCDate() === 10) {
+      const last = new Date(Date.UTC(mel.getUTCFullYear(), mel.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+      const { data: srcMarkets } = await db.from("markets").select("id").not("sales_source", "is", null);
+      for (const sm of srcMarkets ?? []) {
+        try { await buildPack(db, sm.id, last, null, true); } catch (e) { console.error("[daily] pnl pack", e instanceof Error ? e.message : e); }
+      }
+    }
+    if (mel.getUTCDay() === 1) {
+      try { await generateBriefing(db, mondayOf(mel)); } catch (e) { console.error("[daily] briefing", e instanceof Error ? e.message : e); }
+    }
+
+    // 3. routines that are due (max 6 a day; each posts its result as an update)
+    const todayStr = iso(today);
+    const { data: dueRoutines } = await db.from("routines").select("*").eq("is_active", true).lte("next_run_on", todayStr).limit(6);
+    for (const r of dueRoutines ?? []) {
+      const { data: run } = await db.from("agent_runs")
+        .insert({ action_id: r.action_id, mode: "routine", question: r.instruction, created_by: r.created_by }).select("id").single();
+      if (!run) continue;
+      await runAgent(db, run.id);
+      const { data: done } = await db.from("agent_runs").select("output,status").eq("id", run.id).single();
+      if (done?.status === "done" && done.output)
+        await db.from("comments").insert({ action_id: r.action_id, author_text: `Routine: ${r.name}`, body: done.output });
+      const next = new Date(today);
+      if (r.cadence === "daily") next.setDate(next.getDate() + 1);
+      else if (r.cadence === "weekly") next.setDate(next.getDate() + 7);
+      else if (r.cadence === "monthly") next.setMonth(next.getMonth() + 1);
+      else next.setMonth(next.getMonth() + 3);
+      await db.from("routines").update({ last_run_at: new Date().toISOString(), next_run_on: iso(next) }).eq("id", r.id);
+      stats.routines++;
+    }
+
+    // 3b. self-updating playbooks: completed actions with real work behind them
+    //     (updates or agent runs) are written up into the knowledge base (max 4/day)
+    const since2 = new Date(today.getTime() - 3 * 86400_000).toISOString();
+    const { data: closed } = await db.from("actions").select("id,created_by,assignee_id")
+      .eq("status", "done").is("learned_at", null).gte("completed_at", since2).limit(20);
+    let lessons = 0;
+    for (const a of closed ?? []) {
+      if (lessons >= 4) break;
+      const [{ count: nComments }, { count: nRuns }] = await Promise.all([
+        db.from("comments").select("id", { count: "exact", head: true }).eq("action_id", a.id),
+        db.from("agent_runs").select("id", { count: "exact", head: true }).eq("action_id", a.id).eq("status", "done"),
+      ]);
+      await db.from("actions").update({ learned_at: new Date().toISOString() }).eq("id", a.id);
+      if (!nComments && !nRuns) continue;
+      const { data: run } = await db.from("agent_runs").insert({ action_id: a.id, mode: "lesson", created_by: a.assignee_id ?? a.created_by }).select("id").single();
+      if (run) { await runAgent(db, run.id); lessons++; }
+    }
+    (stats as Record<string, number>).lessons = lessons;
+
+    // 4. digests (only to people who have signed in at least once)
+    const active = await signedInIds(db);
+    const { data: people } = await db.from("profiles").select("*").eq("is_active", true).eq("digest_opt_in", true);
+    const { data: markets } = await db.from("markets").select("id,name,code,rag,stage,next_milestone").eq("is_active", true).eq("confirmed", true).order("sort");
+    const { data: access } = await db.from("market_access").select("*");
+    const { data: open } = await db.from("actions").select("id,title,due_date,market_id,assignee_id,status,requested_by,created_at")
+      .not("status", "in", "(done,cancelled)").limit(5000);
+    const name = (id: string | null) => markets?.find((m) => m.id === id)?.name ?? "Group-wide";
+    const todayIso = iso(today);
+    const in7 = iso(new Date(today.getTime() + 7 * 86400_000));
+    const since = new Date(today.getTime() - 86400_000).toISOString();
+
+    for (const p of people ?? []) {
+      if (!active.has(p.id)) continue;
+      const visible = new Set(p.role === "admin" || p.all_markets ? (markets ?? []).map((m) => m.id)
+        : (access ?? []).filter((a) => a.user_id === p.id).map((a) => a.market_id));
+      const canSee = (mid: string | null) => mid === null || visible.has(mid);
+      const mine = (open ?? []).filter((a) => a.assignee_id === p.id);
+      const late = mine.filter((a) => a.due_date && a.due_date < todayIso);
+      const week = mine.filter((a) => a.due_date && a.due_date >= todayIso && a.due_date <= in7);
+      const fresh = mine.filter((a) => a.created_at >= since);
+      const allLate = (open ?? []).filter((a) => canSee(a.market_id) && a.due_date && a.due_date < todayIso && a.assignee_id !== p.id);
+      const theirMarkets = (markets ?? []).filter((m) => visible.has(m.id));
+      if (!mine.length && !allLate.length) continue;
+
+      const block = (title: string, list: typeof mine, red = false) =>
+        list.length ? `<p style="font-size:13px;font-weight:600;margin:14px 0 4px">${esc(title)} (${list.length})</p><table>${
+          list.slice(0, 25).map((a) => actionRow({ ...a, market: name(a.market_id) }, red)).join("")}</table>` : "";
+      const snapshot = theirMarkets.length
+        ? `<p style="font-size:13px;font-weight:600;margin:14px 0 4px">Markets</p><table>${theirMarkets.map((m) => {
+            const lateN = (open ?? []).filter((a) => a.market_id === m.id && a.due_date && a.due_date < todayIso).length;
+            const dot = { green: "#10b981", amber: "#f59e0b", red: "#ef4444" }[m.rag as string] ?? "#999";
+            return `<tr><td style="padding:2px 6px 2px 0"><span style="color:${dot}">●</span></td><td style="font-size:12px;padding:2px 8px 2px 0">${esc(m.name)}</td>
+              <td style="font-size:11px;color:#666">${esc(m.stage.replace("_", " "))}${lateN ? ` · <b style="color:#c00">${lateN} late</b>` : ""}${m.next_milestone ? ` · next: ${esc(m.next_milestone)}` : ""}</td></tr>`;
+          }).join("")}</table>` : "";
+
+      const html = wrap(`Good morning${p.full_name ? `, ${p.full_name.split(" ")[0]}` : ""} — what needs doing`,
+        block("Overdue — yours", late, true) + block("Due in the next 7 days — yours", week) + block("New for you since yesterday", fresh) +
+        block("Overdue across your markets (others)", allLate.slice(0, 15), true) + snapshot);
+      try {
+        await sendMail(p.email, `International Hub: ${late.length} overdue, ${week.length} due this week`, html);
+        stats.digests++;
+      } catch (e) {
+        console.error("digest", p.email, e);
+      }
+    }
+    await db.from("sync_log").update({ finished_at: new Date().toISOString(), ok: true, stats }).eq("id", log!.id);
+    return NextResponse.json({ ok: true, stats });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    await db.from("sync_log").update({ finished_at: new Date().toISOString(), ok: false, error: msg, stats }).eq("id", log!.id);
+    return NextResponse.json({ error: msg }, { status: 500 });
+  }
+}
