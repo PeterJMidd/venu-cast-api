@@ -9,7 +9,7 @@ import { sharepointTarget } from "@/lib/sharepoint";
 import DocLink from "@/components/DocLink";
 import { Empty, Modal, Section } from "@/components/ui";
 
-const TYPES = ["agreement", "invoice", "approval", "filing", "due_diligence", "bank", "board", "corporate", "plan", "correspondence", "other"];
+const TYPES = ["agreement", "invoice", "approval", "filing", "certificate", "declaration", "due_diligence", "bank", "board", "corporate", "plan", "correspondence", "other"];
 const label = (t: string) => t.replace("_", " ").replace(/^./, (c) => c.toUpperCase());
 
 export default function DocumentsPage() {
