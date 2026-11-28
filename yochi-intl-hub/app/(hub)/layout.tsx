@@ -10,6 +10,7 @@ import ActionDrawer from "@/components/ActionDrawer";
 const NAV = [
   { href: "/", label: "Overview" },
   { href: "/briefing", label: "Briefing" },
+  { href: "/reviews", label: "Reviews" },
   { href: "/actions", label: "Action log" },
   { href: "/issues", label: "Issues" },
   { href: "/calendar", label: "Calendar" },
