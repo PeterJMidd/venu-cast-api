@@ -8,14 +8,15 @@ import { format, parseISO } from "date-fns";
 import { sb } from "@/lib/supabase/client";
 import { must, useInvalidate, useMarkets, useMe } from "@/lib/hooks";
 
-type Official = { frequency: string | null; next_due: string | null; owed_by?: "us" | "partner"; due_rule: string | null; authority: string | null; entity_facts: string | null;
+type Official = { frequency: string | null; next_due: string | null; owed_by?: "us" | "partner"; severity?: string; tracked?: string | null; due_rule: string | null; authority: string | null; entity_facts: string | null;
   source_url: string | null; quote: string | null; confidence: string | null; note: string | null };
-type Finding = { id: string; obligation_id: string | null; title: string; kind: "match" | "difference" | "not_applicable" | "uncertain" | "internal" | "new";
+type Finding = { id: string; obligation_id: string | null; title: string; kind: "match" | "difference" | "not_applicable" | "uncertain" | "internal" | "new" | "urgent";
   hub: { frequency: string; next_due: string | null } | null; official: Official; decision: string | null };
 type Run = { id: string; market_id: string | null; status: string; findings: Finding[]; notes: string | null; error: string | null; created_at: string; finished_at: string | null };
 type Ob = { id: string; market_id: string | null; needs_verification: boolean; verified_at: string | null };
 
 const KIND: Record<Finding["kind"], { label: string; cls: string; accept?: string }> = {
+  urgent: { label: "⚠ Needs attention", cls: "text-red-700 font-semibold", accept: "Raise as an issue" },
   difference: { label: "≠ Date or frequency wrong", cls: "text-red-600 font-semibold", accept: "Use the verified date" },
   new: { label: "+ Missing from the Hub", cls: "text-amber-700 font-semibold", accept: "Add it" },
   not_applicable: { label: "✗ Doesn't apply to us", cls: "text-amber-700 font-semibold", accept: "Retire it" },
@@ -23,7 +24,7 @@ const KIND: Record<Finding["kind"], { label: string; cls: string; accept?: strin
   match: { label: "✓ Correct", cls: "text-emerald-700", accept: "Confirm" },
   internal: { label: "Internal routine", cls: "text-gray-500", accept: "Confirm" },
 };
-const ORDER: Finding["kind"][] = ["difference", "new", "not_applicable", "uncertain", "match", "internal"];
+const ORDER: Finding["kind"][] = ["urgent", "difference", "new", "not_applicable", "uncertain", "match", "internal"];
 const d = (s: string | null | undefined) => (s ? format(parseISO(s), "d MMM yyyy") : "—");
 
 export default function ComplianceVerification() {
@@ -51,7 +52,9 @@ export default function ComplianceVerification() {
   const latest = (key: string) => runs.find((r) => (r.market_id ?? "GRP") === key);
   const unverified = obs.filter((o) => o.needs_verification).length;
   const pending = runs.filter((r, i) => runs.findIndex((x) => (x.market_id ?? "GRP") === (r.market_id ?? "GRP")) === i)
-    .flatMap((r) => r.findings).filter((f) => !f.decision && ["difference", "new", "not_applicable"].includes(f.kind)).length;
+    .flatMap((r) => r.findings).filter((f) => !f.decision && ["urgent", "difference", "new", "not_applicable"].includes(f.kind)).length;
+  const urgentOpen = runs.filter((r, i) => runs.findIndex((x) => (x.market_id ?? "GRP") === (r.market_id ?? "GRP")) === i)
+    .flatMap((r) => r.findings).filter((f) => !f.decision && f.kind === "urgent" && !f.official.tracked).length;
 
   async function start(code: string) {
     setErr(null);
@@ -72,7 +75,8 @@ export default function ComplianceVerification() {
     <div>
       <div className="mb-2 flex flex-wrap items-center gap-3 text-xs">
         <span className={unverified ? "font-semibold text-amber-700" : "text-emerald-700"}>{unverified} of {obs.length} obligations still to verify</span>
-        {pending > 0 && <span className="font-semibold text-red-600">{pending} correction{pending === 1 ? "" : "s"} waiting for a decision</span>}
+        {urgentOpen > 0 && <span className="font-semibold text-red-700">⚠ {urgentOpen} urgent problem{urgentOpen === 1 ? "" : "s"} found</span>}
+        {pending > 0 && <span className="font-semibold text-red-600">{pending} finding{pending === 1 ? "" : "s"} waiting for a decision</span>}
         {admin && <button onClick={() => start("all")} className="btn-primary ml-auto py-1 text-[11px]">Check every market (2 at a time, ~5 min each)</button>}
       </div>
       {err && <p className="mb-2 text-sm text-red-600">{err}</p>}
@@ -110,15 +114,23 @@ export default function ComplianceVerification() {
                             {o.confidence && <span className="ml-1 text-[10px] text-gray-400">({o.confidence} confidence)</span>}</div>
                           {f.decision ? <span className="text-[10px] text-gray-500">{f.decision.replace(/ at .*/, "")}</span>
                             : admin && <span className="flex gap-1">
-                              {KIND[f.kind].accept && (!["difference", "new", "uncertain"].includes(f.kind) || ((edits[f.id]?.next_due ?? (f.kind === "uncertain" ? null : o.next_due)) && (edits[f.id]?.frequency ?? o.frequency))) && <button disabled={busy === f.id} onClick={() => decide(run, f, "accept")} className="btn-primary py-0 text-[11px]">{KIND[f.kind].accept}</button>}
-                              {f.kind !== "internal" && <button disabled={busy === f.id} onClick={() => decide(run, f, "keep")} className="btn-ghost py-0 text-[11px]">{f.kind === "match" ? "Confirm" : "Keep the Hub's"}</button>}
+                              {KIND[f.kind].accept && !(f.kind === "urgent" && o.tracked) && (!["difference", "new", "uncertain"].includes(f.kind) || ((edits[f.id]?.next_due ?? (f.kind === "uncertain" ? null : o.next_due)) && (edits[f.id]?.frequency ?? o.frequency))) && <button disabled={busy === f.id} onClick={() => decide(run, f, "accept")} className="btn-primary py-0 text-[11px]">{KIND[f.kind].accept}</button>}
+                              {f.kind !== "internal" && <button disabled={busy === f.id} onClick={() => decide(run, f, "keep")} className="btn-ghost py-0 text-[11px]">{f.kind === "match" ? "Confirm" : f.kind === "urgent" ? "Dismiss" : "Keep the Hub's"}</button>}
                               {["difference", "new", "uncertain"].includes(f.kind) && <button onClick={() => setAdjusting(adjusting === f.id ? null : f.id)} className="btn-ghost py-0 text-[11px]">Adjust</button>}
                             </span>}
                         </div>
+                        {f.kind === "urgent" ? (
+                          <div className="mt-1 text-[11px] text-gray-700">
+                            <span className={`mr-2 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${o.severity === "critical" ? "bg-red-100 text-red-800" : o.severity === "high" ? "bg-amber-100 text-amber-800" : "bg-gray-100 text-gray-700"}`}>{o.severity}</span>
+                            {o.next_due && <span className="mr-2">act by {d(o.next_due)}</span>}
+                            {o.tracked && <span className="text-emerald-700">already in the issues log: &ldquo;{o.tracked}&rdquo;</span>}
+                          </div>
+                        ) : (
                         <div className="mt-1 grid gap-x-4 text-[11px] text-gray-700 sm:grid-cols-2">
                           <div>Hub: {f.hub ? `${f.hub.frequency}, next ${d(f.hub.next_due)}` : "not in the Hub"}</div>
                           <div>Verified: {o.frequency ?? "?"}, next {d(o.next_due)}{o.authority ? ` · ${o.authority}` : ""}</div>
                         </div>
+                        )}
                         {(adjusting === f.id && !f.decision) && (
                           <div className="mt-1 flex flex-wrap items-center gap-2 rounded bg-brand-50/50 p-1.5 text-[11px]">
                             <span className="text-gray-600">Accept as:</span>
