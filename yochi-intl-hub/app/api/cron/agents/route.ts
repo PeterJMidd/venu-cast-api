@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { cronOk } from "@/lib/auth";
 import { processQueue } from "@/lib/agentqueue";
 import { processKnowledgeQueue } from "@/lib/knowledgegen";
+import { processObligationQueue } from "@/lib/obligationverify";
 import { sbAdmin } from "@/lib/supabase/server";
 
 export const fetchCache = "force-no-store";
@@ -16,6 +17,9 @@ export async function GET(req: Request) {
   const stale = new Date(Date.now() - 20 * 60_000).toISOString();
   await db.from("knowledge_jobs").update({ status: "queued" }).eq("status", "running").lt("started_at", stale).lt("attempts", 2);
   await db.from("knowledge_jobs").update({ status: "failed", error: "Timed out twice", finished_at: new Date().toISOString() }).eq("status", "running").lt("started_at", stale).gte("attempts", 2);
-  const [n, k] = await Promise.all([processQueue(db), processKnowledgeQueue(db)]);
-  return NextResponse.json({ ok: true, ran: n, playbooks: k });
+  // compliance-date checks cut off the same way: queue again (once)
+  await db.from("obligation_verifications").update({ status: "failed", error: "Timed out", finished_at: new Date().toISOString() })
+    .eq("status", "running").lt("started_at", stale);
+  const [n, k, v] = await Promise.all([processQueue(db), processKnowledgeQueue(db), processObligationQueue(db)]);
+  return NextResponse.json({ ok: true, ran: n, playbooks: k, compliance_checks: v });
 }

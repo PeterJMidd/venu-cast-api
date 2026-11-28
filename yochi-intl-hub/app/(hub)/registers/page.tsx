@@ -12,6 +12,7 @@ import { sharepointTarget } from "@/lib/sharepoint";
 import { Empty, Modal, Section } from "@/components/ui";
 import DocLink from "@/components/DocLink";
 import PrintButton from "@/components/PrintButton";
+import ComplianceVerification from "@/components/ComplianceVerification";
 import type { Market } from "@/lib/types";
 
 type Doc = { id: string; kind: string; url: string | null; storage_path: string | null; title: string; sharepoint_status: string };
@@ -164,6 +165,12 @@ export default function RegistersPage() {
         ))}
       </div>
 
+      <div id="verify" className="no-print">
+        <Section title="Are the deadlines right? Checked against the official rules">
+          <ComplianceVerification />
+        </Section>
+      </div>
+
       <div id="filings">
         <Section title="Compliance filings register">
           <div className="no-print mb-3 flex flex-wrap items-center gap-2 text-xs">
@@ -226,7 +233,7 @@ export default function RegistersPage() {
               </table>
             </div>
           )}
-          <p className="mt-2 text-[11px] text-gray-400">Deadlines come from each market&rsquo;s obligations and roll forward automatically. Marking one filed also completes its action (and the other way round). Attached copies are stored in the Hub and filed into the market&rsquo;s SharePoint folder (3 Corporate and company docs/Filings/&lt;year&gt;) within 15 minutes. Dates marked &ldquo;to confirm&rdquo; came from the tax plan and should be checked with the adviser.</p>
+          <p className="mt-2 text-[11px] text-gray-400">Deadlines come from each market&rsquo;s obligations and roll forward automatically. Marking one filed also completes its action (and the other way round). Attached copies are stored in the Hub and filed into the market&rsquo;s SharePoint folder (3 Corporate and company docs/Filings/&lt;year&gt;) within 15 minutes. Dates marked &ldquo;to confirm&rdquo; came from the tax plan and have not yet been checked against the official rules (see above).</p>
         </Section>
       </div>
       {attach && <AttachCopy ev={attach} market={markets.find((m) => m.id === attach.market_id)} onClose={() => setAttach(null)} onDone={() => { setAttach(null); invalidate("compliance_events", "docs", "register_counts"); }} />}
