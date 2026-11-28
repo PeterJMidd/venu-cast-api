@@ -16,7 +16,7 @@ const monthBounds = (period: string) => {
 async function marketFacts(db: Db, marketIds: string[], period: string) {
   const { start, end, first, next } = monthBounds(period);
   const nextEnd = new Date(Date.UTC(new Date(next).getUTCFullYear(), new Date(next).getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
-  const [checklist, moves, actionsDone, actionsOpen, issuesAll, fees, mins, packs, emails, knowledge, oneOff] = await Promise.all([
+  const [checklist, moves, actionsDone, actionsOpen, issuesAll, fees, mins, packs, emails, knowledge, oneOff, sched, recharges] = await Promise.all([
     db.from("checklist_items").select("market_id,stream,status").in("market_id", marketIds),
     db.from("audit_log").select("row_id,new_row,old_row,at").eq("table_name", "checklist_items").eq("op", "UPDATE").gte("at", start).lt("at", end).limit(2000),
     db.from("actions").select("title,market_id,completed_at,assignee_text,assignee_id").in("market_id", marketIds).eq("status", "done").gte("completed_at", start).lt("completed_at", end),
@@ -28,6 +28,8 @@ async function marketFacts(db: Db, marketIds: string[], period: string) {
     db.from("comments").select("body,author_text,created_at,actions!inner(title,market_id)").like("author_text", "Email from%").in("actions.market_id", marketIds).gte("created_at", start).lt("created_at", end).limit(40),
     db.from("knowledge").select("title,market_id,created_at").in("market_id", marketIds).gte("created_at", start).lt("created_at", end),
     db.from("fee_invoices").select("invoice_number,market_id,subtotal,outstanding,due_date,currency,description").in("market_id", marketIds).gt("outstanding", 0),
+    db.from("fee_schedule").select("label,amount,billed,currency,due_rule,pattern,status,state,note").in("market_id", marketIds).eq("is_current", true).neq("pattern", "total"),
+    db.from("recharge_summary").select("label,costs,recovered,unrecovered,aged_60,oldest_open,last_recovery,overdue_invoices,overdue_amount").in("market_id", marketIds),
   ]);
   const ids = new Set(marketIds);
   const items = checklist.data ?? [];
@@ -60,6 +62,8 @@ async function marketFacts(db: Db, marketIds: string[], period: string) {
     royalty_checks: fees.data ?? [],
     royalty_minimums: mins.data ?? [],
     unpaid_one_off_fees: oneOff.data ?? [],
+    agreement_fee_register: (sched.data ?? []).map((f) => ({ ...f, status: f.state ?? f.status })),
+    recharges_aud: recharges.data ?? [],
     pnl,
     email_updates: (emails.data ?? []).map((e) => `${e.author_text}: ${e.body.slice(0, 300)}`),
     new_playbooks: (knowledge.data ?? []).map((k) => k.title),
@@ -101,7 +105,7 @@ Facts for the month: ${JSON.stringify(facts).slice(0, 120000)}
 Write markdown. First line exactly "RAG: green|amber|red" (your overall judgement for the month), then:
 ## Summary (3 sentences: where the market stands and the month's net movement)
 ## Progress this month (what was completed - checklist and actions)
-## Financials (P&L headline if a pack exists; royalties invoiced/paid; minimums; anything unpaid - say "no P&L pack" if none)
+## Financials (P&L headline if a pack exists; royalties invoiced/paid; minimums; anything unpaid; agreement fees not yet billed (agreement_fee_register: not_found/part); costs paid for the market not yet recharged (recharges_aud, AUD) - say "no P&L pack" if none)
 ## Risks and issues
 ## Decisions needed
 ## Priorities for next month (numbered, with owners/dates where known)`);
@@ -129,7 +133,7 @@ Group-wide facts for the month: ${JSON.stringify(facts).slice(0, 100000)}
 Write markdown. First line exactly "RAG: green|amber|red" for the international business overall, then:
 ## The month in brief (4-6 bullets)
 ## Market scorecard (a markdown table: Market | Stage | RAG | One-line status)
-## Money (royalties and fees invoiced, collected, overdue; P&L headlines where packs exist)
+## Money (royalties and fees invoiced, collected, overdue; agreement fees not billed; costs not recharged; P&L headlines where packs exist)
 ## Top risks and issues
 ## Decisions needed from the board / chair
 ## Next month's priorities`);
