@@ -44,7 +44,8 @@ Write the page in markdown with exactly these sections:
 ## Official sources (links)
 Facts only from your research; mark anything you could not confirm.`,
       "ask", { run: null, action: null, visibleMarkets: (markets ?? []).map((m) => m.id), isAdmin: true, marketCode: null, sources }, steps, db);
-    if (!body.trim()) throw new Error("The research ran out of steps before writing. Try a narrower topic.");
+    if ((body.match(/^## /gm) ?? []).length < 4 || body.length < 2000)
+      throw new Error("The research ran out of steps before writing the full page. Try again or narrow the topic.");
     const title = job.topic.split(/[(:]/)[0].trim().replace(/\s+/g, " ").slice(0, 140);
     const links = [...new Map(sources.filter((s) => s.url).map((s) => [s.url, { title: s.title, url: s.url }])).values()].slice(0, 40);
     const prior = (existing ?? []).find((k) => k.title.toLowerCase() === title.toLowerCase());

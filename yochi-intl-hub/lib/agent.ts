@@ -196,12 +196,12 @@ export async function runAgent(db: Db, runId: string) {
     if (run.mode === "execute") {
       const { data: plan } = await db.from("action_plans").select("body,source").eq("action_id", run.action_id)
         .order("updated_at", { ascending: false }).limit(1).maybeSingle();
-      task = `AGREED PLAN (${plan?.source === "edited" ? "edited by the team - follow it" : "latest proposal"}):\n${plan?.body ?? "(no plan yet - make a sensible one first)"}\n\n${run.question ? `EXTRA INSTRUCTION: ${run.question}\n\n` : ""}${task}`;
+      task = `AGREED PLAN (${plan?.source === "edited" ? "edited by the team - follow it" : plan?.source === "placeholder" ? "placeholder drafted for review - follow it, but check facts and fill gaps" : "latest proposal"}):\n${plan?.body ?? "(no plan yet - make a sensible one first)"}\n\n${run.question ? `EXTRA INSTRUCTION: ${run.question}\n\n` : ""}${task}`;
     }
     if (run.mode === "propose") {
       const { data: prev } = await db.from("action_plans").select("body,source").eq("action_id", run.action_id)
         .order("updated_at", { ascending: false }).limit(1).maybeSingle();
-      if (prev) task = `${task}\n\nCURRENT PLAN (${prev.source === "edited" ? "edited by the team" : "previous proposal"}) - revise it; keep what the team changed unless their guidance says otherwise:\n${prev.body.slice(0, 8000)}`;
+      if (prev) task = `${task}\n\nCURRENT PLAN (${prev.source === "edited" ? "edited by the team" : prev.source === "placeholder" ? "placeholder drafted for review" : "previous proposal"}) - revise it; keep what the team changed unless their guidance says otherwise:\n${prev.body.slice(0, 8000)}`;
     }
 
     let finalText = await agentLoop(task, run.mode, { run, action, visibleMarkets, isAdmin, marketCode, sources }, steps, db);

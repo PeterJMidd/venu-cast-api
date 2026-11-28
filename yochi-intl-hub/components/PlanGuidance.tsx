@@ -10,7 +10,7 @@ import { sb } from "@/lib/supabase/client";
 import { must, useInvalidate, useMe, useProfiles } from "@/lib/hooks";
 import { renderMarkdown } from "@/lib/markdown";
 
-export type Plan = { id: string; action_id: string; body: string; source: "agent" | "edited"; created_by: string | null; created_at: string; updated_at: string };
+export type Plan = { id: string; action_id: string; body: string; source: "agent" | "edited" | "placeholder"; created_by: string | null; created_at: string; updated_at: string };
 type Note = { id: string; body: string; created_by: string | null; created_at: string; updated_at: string };
 
 const when = (d: string) => new Date(d).toLocaleString("en-AU", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -104,12 +104,12 @@ export function PlanVersions({ actionId, latest, canEdit }: { actionId: string; 
 
   return (
     <div className="flex flex-wrap items-center gap-2 text-[11px] text-gray-500">
-      {latest && <span>Plan version {versions.length || 1}: {latest.source === "edited" ? `edited by ${people.find((p) => p.id === latest.created_by)?.full_name ?? "the team"}` : "drafted by the agent"}, {when(latest.updated_at)}</span>}
+      {latest && <span>Plan version {versions.length || 1}: {latest.source === "edited" ? `edited by ${people.find((p) => p.id === latest.created_by)?.full_name ?? "the team"}` : latest.source === "placeholder" ? "placeholder, drafted outside the Hub for review" : "drafted by the agent"}, {when(latest.updated_at)}</span>}
       {canEdit && latest && !editing && <button onClick={() => { setText(latest.body); auto.reset(latest.body); versionId.current = null; setEditing(true); }} className="text-brand-700 underline">Edit the plan</button>}
       {versions.length > 1 && (
         <select value={view ?? ""} onChange={(e) => setView(e.target.value || null)} className="input w-auto py-0 text-[11px]">
           <option value="">Earlier versions ({versions.length - 1})</option>
-          {versions.slice(1).map((v, i) => <option key={v.id} value={v.id}>v{versions.length - 1 - i} · {v.source === "edited" ? "edited" : "agent"} · {when(v.updated_at)}</option>)}
+          {versions.slice(1).map((v, i) => <option key={v.id} value={v.id}>v{versions.length - 1 - i} · {v.source} · {when(v.updated_at)}</option>)}
         </select>
       )}
       {editing && (
