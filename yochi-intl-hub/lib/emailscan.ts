@@ -22,7 +22,7 @@ const MAX_FILES = 60;
 const BATCH = 12;
 
 type Mail = {
-  fileId: string; fileName: string; created: string;
+  fileId: string; fileName: string; created: string; driveId: string;
   id: string; subject: string; from: string; to: string; cc: string; received: string; text: string; webLink: string;
 };
 
@@ -103,17 +103,52 @@ async function listNewFiles(db: Db, token: string) {
   return { driveId: drive.id as string, files: fresh.slice(0, MAX_FILES) };
 }
 
-function parseMail(raw: Record<string, unknown>, f: { id: string; name: string; createdDateTime: string }): Mail {
+function parseMail(raw: Record<string, unknown>, f: { id: string; name: string; createdDateTime: string }, driveId: string): Mail {
   const s = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
   const body = s(raw.body ?? raw.Body);
   const text = newestPart(/<[a-z][\s\S]*>/i.test(body) ? htmlToText(body) : body || s(raw.bodyPreview));
   const id = s(raw.id ?? raw.messageId);
   return {
-    fileId: f.id, fileName: f.name, created: f.createdDateTime, id,
+    fileId: f.id, fileName: f.name, created: f.createdDateTime, driveId, id,
     subject: s(raw.subject), from: s(raw.from).toLowerCase().trim(), to: s(raw.toRecipients ?? raw.to), cc: s(raw.ccRecipients ?? raw.cc),
     received: s(raw.receivedDateTime ?? raw.received) || f.createdDateTime, text,
     webLink: s(raw.webLink) || (id ? `https://outlook.office365.com/owa/?ItemID=${encodeURIComponent(id)}&exvsurl=1&viewmodel=ReadMessageItem` : ""),
   };
+}
+
+const JANINE = /^j@etc-etc\.com\.au$/i;
+const DOC_TYPE = (name: string) =>
+  /invoice|inv[-_ ]?\d/i.test(name) ? "invoice"
+  : /agreement|mfa|licen[cs]e|deed|contract|term sheet|mou/i.test(name) ? "agreement"
+  : /s45|withholding|wht|1042|ct61|return|lodg|acknowledg|receipt|certificate/i.test(name) ? "filing"
+  : /board|minutes|resolution/i.test(name) ? "board"
+  : /bank|statement|remittance/i.test(name) ? "bank"
+  : "correspondence";
+
+// files the flow saved next to the email: <drop>/attachments/<email file name without .json>/
+async function registerAttachments(db: Db, token: string, m: Mail, marketId: string | null, actionIds: string[]) {
+  // the flow names the folder after the email file (with .json); allow for it without
+  let r: Response | null = null;
+  for (const key of [m.fileName, m.fileName.replace(/\.json$/i, "")]) {
+    r = await fetch(`${GRAPH}/drives/${m.driveId}/root:/${encodeURI(`${FOLDER}/attachments/${key}`)}:/children?$select=id,name,webUrl,size,file&$top=100`,
+      { headers: { authorization: `Bearer ${token}` }, cache: "no-store" });
+    if (r.ok) break;
+  }
+  if (!r?.ok) return [];
+  const j: { value: { id: string; name: string; webUrl: string; size: number; file?: unknown }[] } = await r.json();
+  const out: { document_id: string; name: string; url: string }[] = [];
+  for (const f of j.value.filter((x) => x.file)) {
+    if (/^(image\d+|outlook-[\w-]+)\.(png|jpe?g|gif)$/i.test(f.name) && f.size < 60_000) continue; // signature logos
+    const { data: doc } = await db.from("documents").insert({
+      title: f.name, market_id: marketId, doc_type: DOC_TYPE(f.name), version_status: "final", kind: "link", url: f.webUrl,
+      doc_date: (m.received || m.created).slice(0, 10), counterparty: m.from,
+      notes: `Attachment to the email "${m.subject}" from ${m.from}.`,
+    }).select("id").single();
+    if (!doc) continue;
+    for (const a of actionIds) await db.from("document_links").insert({ document_id: doc.id, action_id: a });
+    out.push({ document_id: doc.id, name: f.name, url: f.webUrl });
+  }
+  return out;
 }
 
 export async function scanEmailDrop(db: Db) {
@@ -127,7 +162,7 @@ export async function scanEmailDrop(db: Db) {
   for (const f of files) {
     try {
       const raw = await (await g(`/drives/${driveId}/items/${f.id}/content`, token)).json();
-      const m = parseMail(raw, f);
+      const m = parseMail(raw, f, driveId);
       if (!m.id) throw new Error("no message id");
       const { data: dup } = await db.from("email_items").select("id").eq("graph_id", m.id).maybeSingle();
       if (dup || SKIP(m)) {
@@ -207,18 +242,33 @@ export async function scanEmailDrop(db: Db) {
             stats.updates++;
             outcome = "update";
           }
+          let newActionId: string | null = null;
           if (r.new_action && item) {
             const owner = people?.find((p) => p.email.toLowerCase() === (r.new_action!.owner_email ?? "").toLowerCase());
             const due = /^\d{4}-\d{2}-\d{2}$/.test(r.new_action.due_date ?? "") ? r.new_action.due_date : null;
             const stream = ["setup", "agreements", "tax", "accounting", "statutory", "commercial"].includes(r.new_action.stream ?? "") ? r.new_action.stream : null;
+            const priority = ["low", "normal", "high", "urgent"].includes(r.new_action.priority) ? r.new_action.priority : "normal";
+            // a request from Janine becomes an action straight away; other requests wait in the Email inbox
+            if (JANINE.test(m.from)) {
+              const { data: a } = await db.from("actions").insert({
+                title: r.new_action.title, description: `${r.new_action.description}\n\nFrom email: ${r.summary}`, market_id: mk, stream,
+                assignee_id: owner?.id ?? null, due_date: due, priority, source: "email", source_ref: m.webLink || null, requested_by: "Janine",
+              }).select("id").single();
+              newActionId = a?.id ?? null;
+            }
             await db.from("proposals").insert({
               email_item_id: item.id, market_id: mk, stream, title: r.new_action.title, description: r.new_action.description,
-              suggested_assignee_id: owner?.id ?? null, suggested_due: due,
-              priority: ["low", "normal", "high", "urgent"].includes(r.new_action.priority) ? r.new_action.priority : "normal",
-              reason: r.summary,
+              suggested_assignee_id: owner?.id ?? null, suggested_due: due, priority, reason: r.summary,
+              ...(newActionId ? { status: "approved", action_id: newActionId, decided_at: new Date().toISOString() } : {}),
             });
+            if (newActionId && !validAction) await db.from("email_items").update({ action_id: newActionId, status: "actioned" }).eq("id", item.id);
             stats.suggestions++;
-            outcome = outcome === "update" ? "update" : "suggestion";
+            outcome = outcome === "update" ? "update" : newActionId ? "action" : "suggestion";
+          }
+          if (item) {
+            const linkTo = [validAction, newActionId].filter((x): x is string => !!x);
+            const att = await registerAttachments(db, token, m, mk, linkTo).catch((e) => { console.error("attachments", m.subject, e); return []; });
+            if (att.length) await db.from("email_items").update({ attachments: att }).eq("id", item.id);
           }
           if (r.new_market_name && !markets?.some((x) => x.name.toLowerCase().includes(r.new_market_name!.toLowerCase()))) {
             const slug = "NEW-" + r.new_market_name.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 10);

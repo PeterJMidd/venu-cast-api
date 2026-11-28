@@ -134,7 +134,7 @@ function RunCard({ r }: { r: Run }) {
   );
 }
 
-function DraftCard({ d, canEdit }: { d: Draft; canEdit: boolean }) {
+export function DraftCard({ d, canEdit }: { d: Draft; canEdit: boolean }) {
   const invalidate = useInvalidate();
   const [show, setShow] = useState(false);
   // Outlook on the web opens a NEW pre-filled message; the person sends it.

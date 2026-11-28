@@ -21,7 +21,7 @@ export default function InboxPage() {
     queryKey: ["proposals"],
     enabled: me?.role === "admin",
     queryFn: async () => (await must(sb().from("proposals")
-      .select("*, email_items(subject,from_name,from_address,received_at,web_link,summary)")
+      .select("*, email_items(subject,from_name,from_address,received_at,web_link,summary,attachments)")
       .eq("status", "pending").order("created_at", { ascending: false }).limit(200))) as Proposal[],
   });
   if (me && me.role !== "admin") return <Empty>Only admins can see the email inbox.</Empty>;
@@ -96,6 +96,9 @@ function ProposalCard({ p }: { p: Proposal }) {
           requested_by: f.email_items?.from_name ?? null,
         }).select("id").single()) as { id: string };
         action_id = a.id;
+        // the email's attachments follow it onto the new action
+        const atts = (f.email_items as { attachments?: { document_id: string }[] } | null)?.attachments ?? [];
+        for (const d of atts) await sb().from("document_links").insert({ document_id: d.document_id, action_id: a.id });
       }
       await must(sb().from("proposals").update({
         status: approve ? "approved" : "dismissed", action_id, decided_by: me?.id, decided_at: new Date().toISOString(),

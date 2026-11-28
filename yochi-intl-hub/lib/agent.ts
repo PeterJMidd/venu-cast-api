@@ -47,6 +47,10 @@ const FORMAT: Record<string, string> = {
 ## Research
 (findings with sources)
 ## Who to involve
+## Delegation
+(who in the team should do each step, and what to hand to them or to an adviser / partner, with the ask in one line each)
+## Lodgement and completion
+(what must be filed, lodged, signed, paid or sent to close this out, where and by when, and the evidence to keep; how we will know it is done)
 ## Risks and open questions
 ## Make it repeatable
 (only if this recurs: suggest a cadence, and a one-paragraph routine instruction the Hub could re-run, starting "ROUTINE:")
@@ -199,6 +203,13 @@ export async function runAgent(db: Db, runId: string) {
     if (!finalText) finalText = "_The agent ran out of steps before finishing. Try again with a narrower request._";
     const uniq = [...new Map(sources.map((s) => [s.url ?? s.title, s])).values()].slice(0, 40);
     await db.from("agent_runs").update({ status: "done", output: finalText, sources: uniq, steps, finished_at: new Date().toISOString() }).eq("id", runId);
+    // every plan / execution / answer is also posted on the task, so its history shows what was prepared
+    if (["propose", "execute", "research"].includes(run.mode) && run.action_id) {
+      const head = { propose: "Execution plan prepared by the Hub agent", execute: "Hub agent worked on this task (drafts only, nothing sent)", research: "Hub agent answered a question" }[run.mode as "propose"];
+      const firstPart = finalText.split(/\n## /)[0].trim() || finalText.split("\n").slice(0, 6).join("\n");
+      await db.from("comments").insert({ action_id: run.action_id, author_text: "Hub agent",
+        body: `**${head}.**\n\n${firstPart.slice(0, 1200)}${firstPart.length > 1200 ? "…" : ""}\n\n_Full detail on the Execution page and in the task's agent panel._` });
+    }
   } catch (e) {
     const msg = e instanceof Anthropic.APIError ? `AI service error ${e.status}: ${e.message}` : e instanceof Error ? e.message : String(e);
     await db.from("agent_runs").update({ status: "failed", error: msg.slice(0, 1000), steps, finished_at: new Date().toISOString() }).eq("id", runId);
