@@ -7,6 +7,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
 import { agentLoop } from "./agent";
+import { refreshSchedule } from "./feeschedule";
 
 type Db = ReturnType<typeof sbAdmin>;
 
@@ -84,6 +85,7 @@ Report in plain text: the document title and link, whether it is executed or onl
       status: "done", document_title: x.document_title, document_url: x.document_url, executed: x.executed, findings,
       notes: x.notes, finished_at: new Date().toISOString(),
     }).eq("id", runId);
+    await refreshSchedule(db).catch(() => undefined);
   } catch (e) {
     const msg = e instanceof Anthropic.APIError ? `AI service error ${e.status}` : e instanceof Error ? e.message : String(e);
     await db.from("fee_verifications").update({ status: "failed", error: msg.slice(0, 500), finished_at: new Date().toISOString() }).eq("id", runId);

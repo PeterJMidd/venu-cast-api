@@ -9,6 +9,7 @@ import { must, useInvalidate, useMarkets, useMe } from "@/lib/hooks";
 import { Empty, Section } from "@/components/ui";
 import PrintButton from "@/components/PrintButton";
 import FeeVerification from "@/components/FeeVerification";
+import FeeSchedule from "@/components/FeeSchedule";
 
 type Check = {
   id: string; market_id: string; period: string; fee_type: string; currency: string | null; partner_sales: number | null;
@@ -16,7 +17,7 @@ type Check = {
   withheld: number | null; outstanding: number | null; invoice_numbers: string | null; status: string; notes: string | null; checked_at: string;
 };
 type OneOff = { invoice_number: string; market_id: string; invoice_date: string; due_date: string | null; status: string; currency: string;
-  subtotal: number; paid: number; credited: number; outstanding: number; description: string | null };
+  subtotal: number; paid: number; credited: number; outstanding: number; description: string | null; kind: string; account: string | null };
 
 const STATUS: Record<string, { label: string; cls: string; icon: string }> = {
   ok: { label: "Reconciles", cls: "bg-emerald-50 text-emerald-800 border-emerald-200", icon: "✓" },
@@ -40,10 +41,11 @@ export default function FeesPage() {
     queryKey: ["fee_checks"],
     queryFn: async () => (await must(sb().from("fee_checks").select("*").order("period"))) as Check[],
   });
-  const { data: oneOffs = [] } = useQuery({
+  const { data: allFeeInvoices = [] } = useQuery({
     queryKey: ["fee_invoices"],
     queryFn: async () => (await must(sb().from("fee_invoices").select("*").order("invoice_date", { ascending: false }))) as OneOff[],
   });
+  const oneOffs = allFeeInvoices.filter((o) => o.kind !== "header_only");
 
   const { data: storeLines = [] } = useQuery({
     queryKey: ["royalty_lines", "all"],
@@ -163,6 +165,10 @@ export default function FeesPage() {
         <FeeVerification />
       </Section>
 
+      <Section title="Up-front and milestone fees: agreement vs invoices">
+        <FeeSchedule />
+      </Section>
+
       <Section title="Royalties by store">
         {storeRows.length === 0 ? <Empty>No store-level royalties yet.</Empty> : (
           <div className="overflow-x-auto">
@@ -189,7 +195,7 @@ export default function FeesPage() {
         <p className="mt-2 text-[11px] text-gray-400">Royalty invoiced per store per month (invoice currency). Hover a figure for the sales it was based on. Minimums are shown on each market&rsquo;s page.</p>
       </Section>
 
-      <Section title="One-off fees (franchise, territory, development)">
+      <Section title="Fee invoices and credit notes (franchise income, income in advance)">
         {oneOffs.length === 0 ? <Empty>None in the period.</Empty> : (
           <table className="w-full text-xs">
             <thead><tr className="text-left text-gray-500"><th className="py-1">Invoice</th><th>Market</th><th>What</th><th>Date</th><th>Due</th><th className="text-right">Amount</th><th className="text-right">Paid</th><th className="text-right">Credited</th><th className="text-right">Outstanding</th><th>Status</th></tr></thead>
@@ -199,13 +205,13 @@ export default function FeesPage() {
                 <tr key={o.invoice_number}>
                   <td className="py-1.5">{o.invoice_number}</td>
                   <td>{markets.find((m) => m.id === o.market_id)?.code}</td>
-                  <td className="max-w-xs truncate" title={o.description ?? ""}>{o.description}</td>
+                  <td className="max-w-xs truncate" title={`${o.account ?? ""}: ${o.description ?? ""}`}>{o.description}<div className="text-[10px] text-gray-400">{o.account}</div></td>
                   <td>{o.invoice_date}</td><td>{o.due_date ?? "—"}</td>
                   <td className="text-right tabular-nums">{o.currency} {n0(o.subtotal)}</td>
                   <td className="text-right tabular-nums">{n0(o.paid)}</td>
                   <td className="text-right tabular-nums">{n0(o.credited)}</td>
                   <td className={`text-right tabular-nums ${late ? "font-semibold text-red-600" : ""}`}>{n0(o.outstanding)}</td>
-                  <td>{late ? <span className="text-red-600">⏱ Overdue</span> : o.status === "PAID" ? <span className="text-emerald-700">✓ Paid</span> : o.status}</td>
+                  <td>{late ? <span className="text-red-600">⏱ Overdue</span> : o.kind === "credit" ? <span className="text-gray-500">Credit note</span> : o.status === "PAID" ? <span className="text-emerald-700">✓ Paid</span> : o.status}</td>
                 </tr>
               );
             })}</tbody>
