@@ -19,6 +19,9 @@ export default function DecisionsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [done, setDone] = useState<Record<string, string>>({});
   const [err, setErr] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [confirm, setConfirm] = useState<"accept" | "keep" | null>(null);
+  const [progress, setProgress] = useState<string | null>(null);
   if (me && !admin) return <Empty>Decisions are for Hub admins.</Empty>;
 
   const groups = [...new Map(items.map((i) => [i.group, items.filter((x) => x.group === i.group).length])).entries()];
@@ -26,15 +29,33 @@ export default function DecisionsPage() {
   const name = (id: string | null) => (id ? markets.find((m) => m.id === id)?.name ?? "?" : "Group");
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Australia/Melbourne" });
 
-  async function act(i: Decision, decision: "accept" | "keep") {
-    if (!i.inline) return;
-    setErr(null); setBusy(i.key);
+  async function send(i: Decision, decision: "accept" | "keep"): Promise<string | null> {
+    if (!i.inline) return null;
     const r = await fetch(i.inline.api, { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ run_id: i.inline.run_id, finding_id: i.inline.finding_id, decision }) });
     const j = await r.json().catch(() => ({}));
+    if (!r.ok) { setErr(`${i.title}: ${j.error ?? `Error ${r.status}`}`); return null; }
+    return decision === "accept" ? (j.result ?? "done") : i.inline.keep.toLowerCase();
+  }
+  async function bulk(decision: "accept" | "keep") {
+    setConfirm(null); setErr(null);
+    const list = shown.filter((i) => picked.has(i.key) && i.inline && !done[i.key]);
+    const results: Record<string, string> = {};
+    for (const [n, i] of list.entries()) {
+      setProgress(`${n + 1} of ${list.length}…`);
+      const res = await send(i, decision);   // one at a time: each goes through the same checks as a single click
+      if (res) results[i.key] = res;
+    }
+    setDone((d) => ({ ...d, ...results }));
+    setPicked(new Set()); setProgress(null);
+    invalidate("decisions", "obligation_verifications", "fee_verifications", "issues", "compliance_events", "obligations", "actions", "register_counts", "contacts", "firms");
+  }
+  async function act(i: Decision, decision: "accept" | "keep") {
+    setErr(null); setBusy(i.key);
+    const res = await send(i, decision);
     setBusy(null);
-    if (!r.ok) { setErr(`${i.title}: ${j.error ?? `Error ${r.status}`}`); return; }
-    setDone({ ...done, [i.key]: decision === "accept" ? (j.result ?? "done") : i.inline.keep.toLowerCase() });
+    if (!res) return;
+    setDone({ ...done, [i.key]: res });
     invalidate("decisions", "obligation_verifications", "fee_verifications", "issues", "compliance_events", "obligations", "actions", "register_counts", "contacts", "firms");
   }
 
@@ -53,12 +74,36 @@ export default function DecisionsPage() {
         </select>
       </div>
       {err && <p className="text-sm text-red-600">{err}</p>}
+      {(() => {
+        const selectable = shown.filter((i) => i.inline && !done[i.key]);
+        const n = selectable.filter((i) => picked.has(i.key)).length;
+        if (!selectable.length) return null;
+        return (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-gray-50 px-3 py-1.5 text-xs">
+            <label className="flex items-center gap-1"><input type="checkbox" checked={n === selectable.length && n > 0}
+              onChange={(e) => setPicked(e.target.checked ? new Set(selectable.map((i) => i.key)) : new Set())} /> Select all shown ({selectable.length})</label>
+            {n > 0 && !confirm && !progress && <>
+              <span className="text-gray-500">{n} selected</span>
+              <button onClick={() => setConfirm("accept")} className="btn-primary py-0 text-[11px]">Accept selected</button>
+              <button onClick={() => setConfirm("keep")} className="btn-ghost py-0 text-[11px]">Dismiss / keep selected</button>
+            </>}
+            {confirm && <span className="flex items-center gap-2 rounded bg-amber-50 px-2 py-0.5 text-amber-900">
+              {confirm === "accept" ? `Accept ${n}? Each applies its own action (raise an issue, re-date the calendar, add or retire an obligation, update a fee, approve a contact).` : `Dismiss or keep the Hub's value for ${n}?`}
+              <button onClick={() => bulk(confirm)} className="btn-primary py-0 text-[11px]">Yes, {confirm === "accept" ? "accept" : "dismiss"} {n}</button>
+              <button onClick={() => setConfirm(null)} className="btn-ghost py-0 text-[11px]">Cancel</button>
+            </span>}
+            {progress && <span className="text-brand-700">Working: {progress}</span>}
+          </div>
+        );
+      })()}
       {isLoading ? <p className="text-sm text-gray-400">Loading…</p> : !shown.length ? <Empty>Nothing waiting for a decision.</Empty> : (
         <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white">
           {shown.map((i) => {
             const late = i.due && i.due < today;
             return (
               <li key={i.key} className={`flex flex-wrap items-start gap-3 px-3 py-2 ${done[i.key] ? "opacity-50" : ""}`}>
+                <input type="checkbox" className="mt-1" disabled={!i.inline || !!done[i.key]} checked={picked.has(i.key)} aria-label="Select"
+                  onChange={(e) => { const p = new Set(picked); if (e.target.checked) p.add(i.key); else p.delete(i.key); setPicked(p); }} />
                 <div className="min-w-0 flex-1">
                   <div className="text-[10px] uppercase tracking-wide text-gray-500">{i.group} · {name(i.market_id)}
                     {i.type === "urgent" && i.rank === 0 && <span className="ml-1 rounded bg-red-100 px-1 font-semibold text-red-800">critical</span>}
