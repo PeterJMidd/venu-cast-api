@@ -31,13 +31,18 @@ const ADMIN_NAV = [
   { href: "/inbox", label: "Email inbox" },
   { href: "/admin", label: "Admin" },
 ];
+// shown in the desktop bar; everything else sits under "More" (the full menu did not fit a laptop screen)
+const PRIMARY = ["/decisions", "/me", "/", "/actions", "/execute", "/registers", "/fees"];
 
 export default function HubLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { data: me } = useMe();
   const [open, setOpen] = useState(false);
+  const [more, setMore] = useState(false);
   const nav = me?.role === "admin" ? [...NAV, ...ADMIN_NAV] : NAV;
+  const primary = PRIMARY.map((h) => nav.find((n) => n.href === h)).filter((n): n is (typeof nav)[number] => !!n);
+  const rest = nav.filter((n) => !PRIMARY.includes(n.href));
   const { data: decisions = [] } = useDecisions(me?.role === "admin");
   const badge = (href: string) => href === "/decisions" && decisions.length > 0
     ? <span className="ml-1 rounded-full bg-red-600 px-1.5 text-[10px] font-semibold text-white">{decisions.length}</span> : null;
@@ -49,19 +54,35 @@ export default function HubLayout({ children }: { children: React.ReactNode }) {
         <div className="mx-auto flex max-w-7xl items-center gap-4 px-4 py-2.5">
           <button className="md:hidden" onClick={() => setOpen(!open)} aria-label="Menu">☰</button>
           <Link href="/" className="whitespace-nowrap font-bold text-brand-700">Yo-Chi International</Link>
-          <nav className="hidden flex-1 gap-1 overflow-x-auto md:flex">
-            {nav.map((n) => (
+          <nav className="hidden flex-1 items-center gap-1 md:flex">
+            {primary.map((n) => (
               <Link key={n.href} href={n.href}
                 className={`whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm ${active(n.href) ? "bg-brand-50 font-semibold text-brand-700" : "text-gray-600 hover:bg-gray-100"}`}>
                 {n.label}{badge(n.href)}
               </Link>
             ))}
+            <div className="relative">
+              {(() => { const cur = rest.find((n) => active(n.href)); return (
+                <button onClick={() => setMore(!more)} aria-expanded={more} aria-haspopup="menu"
+                  className={`whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm ${cur ? "bg-brand-50 font-semibold text-brand-700" : "text-gray-600 hover:bg-gray-100"}`}>
+                  {cur ? cur.label : "More"} ▾
+                </button>); })()}
+              {more && <>
+                <div className="fixed inset-0 z-30" onClick={() => setMore(false)} aria-hidden />
+                <div role="menu" className="absolute left-0 z-40 mt-1 grid w-64 grid-cols-2 gap-0.5 rounded-lg border border-gray-200 bg-white p-1.5 shadow-lg">
+                  {rest.map((n) => (
+                    <Link key={n.href} href={n.href} role="menuitem" onClick={() => setMore(false)}
+                      className={`whitespace-nowrap rounded px-2 py-1.5 text-sm ${active(n.href) ? "bg-brand-50 font-semibold text-brand-700" : "text-gray-700 hover:bg-gray-100"}`}>{n.label}</Link>
+                  ))}
+                </div>
+              </>}
+            </div>
           </nav>
           <form className="ml-auto hidden md:block" onSubmit={(e) => { e.preventDefault(); const q = (new FormData(e.currentTarget).get("q") as string ?? "").trim(); if (q) router.push(`/search?q=${encodeURIComponent(q)}`); }}>
             <input name="q" placeholder="Search…" aria-label="Search the Hub" className="w-40 rounded-md border border-gray-300 px-2 py-1 text-sm focus:w-56 focus:border-brand-500 focus:outline-none" />
           </form>
           <div className="flex items-center gap-3 text-xs text-gray-500">
-            <span className="hidden sm:inline">{me?.full_name ?? me?.email}</span>
+            <span className="hidden xl:inline">{me?.full_name ?? me?.email}</span>
             <button onClick={async () => { await sb().auth.signOut(); router.replace("/login"); }}
               className="rounded border border-gray-300 px-2 py-1 hover:bg-gray-50">Sign out</button>
           </div>

@@ -24,6 +24,8 @@ export const STREAMS = [
 export const streamLabel = (s: string | null) => STREAMS.find((x) => x.code === s)?.label ?? "General";
 
 export const fmtDate = (d: string | null | undefined) => (d ? format(parseISO(d), "d MMM yy") : "—");
+// the calendar day of a timestamp in Melbourne (a UTC slice is the previous day before 11am)
+export const localDay = (ts: string) => new Date(ts).toLocaleDateString("en-CA", { timeZone: "Australia/Melbourne" });
 export const today = () => new Date().toISOString().slice(0, 10);
 
 export const isOpen = (a: Pick<Action, "status">) => a.status !== "done" && a.status !== "cancelled";

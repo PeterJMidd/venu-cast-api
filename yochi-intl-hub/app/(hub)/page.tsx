@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { sb } from "@/lib/supabase/client";
 import { addDays, formatISO } from "date-fns";
 import { useActions, useChecklist, useEvents, useIssues, useMarkets, useMe, useProfiles } from "@/lib/hooks";
 import { STAGES, dueState, fmtDate, isOpen } from "@/lib/format";
@@ -25,6 +27,12 @@ export default function Overview() {
   const [showNew, setShowNew] = useState(false);
   const { data: me } = useMe();
   const { data: decisions = [] } = useDecisions(me?.role === "admin");
+  // past filing deadlines not yet marked filed (they have no task, so "Overdue" alone missed them)
+  const { data: lateFilings = 0 } = useQuery({
+    queryKey: ["compliance_events", "late_count", todayIso],
+    queryFn: async () => (await sb().from("events").select("id", { count: "exact", head: true }).eq("kind", "deadline")
+      .in("status", ["open", "in_progress"]).lt("starts_on", todayIso)).count ?? 0,
+  });
 
   const overdue = actions.filter((a) => dueState(a) === "overdue");
   const soon = actions.filter((a) => dueState(a) === "soon");
@@ -69,8 +77,9 @@ export default function Overview() {
         <button onClick={() => setShowNew(true)} className="btn-primary">+ New action</button>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        <Kpi label="Overdue" value={overdue.length} tone={overdue.length ? "red" : "green"} href="/actions?due=overdue" />
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        <Kpi label="Overdue tasks" value={overdue.length} tone={overdue.length ? "red" : "green"} href="/actions?due=overdue" />
+        <Kpi label="Overdue filings" value={lateFilings} tone={lateFilings ? "red" : "green"} href="/registers#filings" />
         <Kpi label="Due in 14 days" value={soon.length} tone={soon.length ? "amber" : "default"} href="/actions?due=soon" />
         <Kpi label="Asked by Janine" value={janine.length} href="/actions?requested=janine" />
         <Kpi label="High issues" value={bigIssues.length} tone={bigIssues.length ? "red" : "green"} href="/issues" />

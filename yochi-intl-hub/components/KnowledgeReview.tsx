@@ -7,14 +7,14 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { sb } from "@/lib/supabase/client";
 import { must, useInvalidate, useProfiles } from "@/lib/hooks";
-import { fmtDate } from "@/lib/format";
+import { fmtDate, localDay } from "@/lib/format";
 import { renderMarkdown } from "@/lib/markdown";
 import type { Knowledge } from "@/lib/types";
 
 type Version = { id: string; title: string; body: string; saved_by: string | null; saved_at: string };
 type Job = { id: string; status: string; error: string | null; finished_at: string | null };
 const CYCLES: [number | null, string][] = [[30, "monthly"], [90, "every 3 months"], [180, "every 6 months"], [365, "yearly"], [null, "never"]];
-const day = (d: string) => fmtDate(d.slice(0, 10));
+const day = (d: string) => fmtDate(d.length > 10 ? localDay(d) : d);
 
 export function nextCheck(k: Knowledge) {
   if (!k.review_every_days) return null;

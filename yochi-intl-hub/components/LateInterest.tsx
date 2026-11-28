@@ -116,7 +116,7 @@ export default function LateInterest() {
                 <td className="max-w-sm">
                   {t?.clause_ref && <div>{t.clause_ref}{t.document_url && /^https?:/.test(t.document_url) && <> · <a href={t.document_url} target="_blank" rel="noreferrer" className="text-brand-700 underline">{t.document_title ?? "agreement"}</a></>}</div>}
                   {t?.quote && <details><summary className="cursor-pointer text-[10px] text-gray-500">wording</summary><blockquote className="border-l-2 border-gray-300 pl-2 text-[11px] italic text-gray-600">{t.quote}</blockquote></details>}
-                  {t?.notes && <div className="text-[10px] text-amber-700">{t.notes}</div>}
+                  {t?.notes && <details><summary className="cursor-pointer text-[10px] font-semibold text-amber-700">notes to check before charging interest</summary><div className="text-[11px] text-amber-800">{t.notes}</div></details>}
                 </td>
                 <td className="whitespace-nowrap text-right">{admin && t?.status !== "searching" && <>
                   {t && ["proposed", "confirmed"].includes(t.status) && <button disabled={busy === id} onClick={() => post("/api/admin/late-terms/confirm", {

@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { format, parseISO } from "date-fns";
 import { sb } from "@/lib/supabase/client";
 import { must, useInvalidate, useMarkets, useMe } from "@/lib/hooks";
+import { localDay } from "@/lib/format";
 
 type Official = { frequency: string | null; next_due: string | null; owed_by?: "us" | "partner"; severity?: string; tracked?: string | null; due_rule: string | null; authority: string | null; entity_facts: string | null;
   source_url: string | null; quote: string | null; confidence: string | null; note: string | null };
@@ -52,7 +53,7 @@ export default function ComplianceVerification() {
   const latest = (key: string) => runs.find((r) => (r.market_id ?? "GRP") === key);
   const unverified = obs.filter((o) => o.needs_verification).length;
   const pending = runs.filter((r, i) => runs.findIndex((x) => (x.market_id ?? "GRP") === (r.market_id ?? "GRP")) === i)
-    .flatMap((r) => r.findings).filter((f) => !f.decision && ["urgent", "difference", "new", "not_applicable"].includes(f.kind)).length;
+    .flatMap((r) => r.findings).filter((f) => !f.decision && ["urgent", "difference", "new", "not_applicable", "uncertain"].includes(f.kind) && !(f.kind === "urgent" && f.official.tracked)).length;
   const urgentOpen = runs.filter((r, i) => runs.findIndex((x) => (x.market_id ?? "GRP") === (r.market_id ?? "GRP")) === i)
     .flatMap((r) => r.findings).filter((f) => !f.decision && f.kind === "urgent" && !f.official.tracked).length;
 
@@ -95,7 +96,7 @@ export default function ComplianceVerification() {
                 <td>{g.obs.length}</td>
                 <td className={g.obs.every((o) => !o.needs_verification) ? "text-emerald-700" : ""}>{g.obs.filter((o) => !o.needs_verification).length} / {g.obs.length}</td>
                 <td>{!run ? "never" : running ? <span className="text-brand-700">{run.status === "queued" ? "queued…" : "checking official sources…"}</span>
-                  : run.status === "failed" ? <span className="text-red-600" title={run.error ?? ""}>failed</span> : d((run.finished_at ?? run.created_at).slice(0, 10))}</td>
+                  : run.status === "failed" ? <span className="text-red-600" title={run.error ?? ""}>failed</span> : d(localDay(run.finished_at ?? run.created_at))}</td>
                 <td>{run?.status === "done" && counts.map(([k, n]) => <span key={k} className={`mr-2 ${KIND[k].cls}`}>{n} {KIND[k].label.replace(/^\S+ /, "").toLowerCase()}</span>)}</td>
                 <td className="whitespace-nowrap text-right">
                   {run?.status === "done" && <button onClick={() => setOpen(isOpen ? null : g.key)} className="mr-2 text-brand-700 underline">{isOpen ? "Hide" : "Review"}</button>}

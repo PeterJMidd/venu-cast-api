@@ -137,7 +137,7 @@ export default function RegistersPage() {
     { title: "Compliance filings", href: "#filings", main: `${overdue.length} overdue`, sub: `${due30.length} due in 30 days · ${filedNoCopy.length} filed without a copy`, tone: overdue.length ? "text-red-600" : "" },
     { title: "Market checklists", href: "/", main: `${c.checklist.total ? Math.round((c.checklist.done / c.checklist.total) * 100) : 0}% done`, sub: `${c.checklist.done} of ${c.checklist.total} items · ${c.checklist.blocked} blocked`, tone: c.checklist.blocked ? "text-amber-700" : "" },
     { title: "Agreement fee register", href: "/fees", main: `${c.feesToBill} to bill`, sub: `${c.feeLines} fees from the signed agreements`, tone: c.feesToBill ? "text-amber-700" : "" },
-    { title: "Royalty checks", href: "/fees", main: `${c.royaltyProblems} problems`, sub: `monthly, vs partner sales · ${c.minimumsAtRisk} minimums at risk`, tone: c.royaltyProblems ? "text-red-600" : "" },
+    { title: "Royalty checks", href: "/fees", main: `${c.royaltyProblems} problem${c.royaltyProblems === 1 ? "" : "s"}`, sub: `monthly, vs partner sales · ${c.minimumsAtRisk} minimums at risk`, tone: c.royaltyProblems ? "text-red-600" : "" },
     { title: "Withholding tax certificates", href: "/fees", main: `${c.whtMissing} of ${c.whtTotal} missing`, sub: `AUD ${n0(c.whtUnclaimed)} not yet claimed (FITO)`, tone: c.whtMissing ? "text-amber-700" : "" },
     { title: "Recharges", href: "/recharges", main: `AUD ${n0(c.rechargeOpen)}`, sub: `not recharged · ${n0(c.rechargeAged)} over 60 days`, tone: c.rechargeAged ? "text-red-600" : "" },
     { title: "Issues log", href: "/issues", main: `${c.issues} open`, sub: "raised by people and the daily checks" },
