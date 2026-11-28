@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { sb } from "@/lib/supabase/client";
 import { must, useInvalidate, useKnowledge, useMarkets, useMe } from "@/lib/hooks";
-import { fmtDate } from "@/lib/format";
+import { fmtDate, localDay } from "@/lib/format";
 import { renderMarkdown } from "@/lib/markdown";
 import type { Knowledge } from "@/lib/types";
 import { Empty } from "@/components/ui";
@@ -67,7 +67,7 @@ export default function KnowledgePage() {
                   <h2 className="text-xl font-bold">{current.title}</h2>
                   {canEdit && <button onClick={() => setEditing(current)} className="btn-ghost">Edit</button>}
                 </div>
-                <div className="mb-3 text-xs text-gray-400">{CATS[current.category]} · updated {fmtDate(current.updated_at.slice(0, 10))}
+                <div className="mb-3 text-xs text-gray-400">{CATS[current.category]} · updated {fmtDate(localDay(current.updated_at))}
                   {current.tags.length > 0 && <> · {current.tags.join(", ")}</>}</div>
                 <KnowledgeReview key={current.id} k={current} canEdit={canEdit} />
                 <div className="prose-hub" dangerouslySetInnerHTML={{ __html: renderMarkdown(current.body) }} />

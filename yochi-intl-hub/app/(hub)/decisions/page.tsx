@@ -104,14 +104,14 @@ export default function DecisionsPage() {
               <li key={i.key} className={`flex flex-wrap items-start gap-3 px-3 py-2 ${done[i.key] ? "opacity-50" : ""}`}>
                 <input type="checkbox" className="mt-1" disabled={!i.inline || !!done[i.key]} checked={picked.has(i.key)} aria-label="Select"
                   onChange={(e) => { const p = new Set(picked); if (e.target.checked) p.add(i.key); else p.delete(i.key); setPicked(p); }} />
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 basis-[calc(100%-2.5rem)] sm:basis-0">
                   <div className="text-[10px] uppercase tracking-wide text-gray-500">{i.group} · {name(i.market_id)}
                     {i.type === "urgent" && i.rank === 0 && <span className="ml-1 rounded bg-red-100 px-1 font-semibold text-red-800">critical</span>}
                     {i.due && <span className={`ml-1 ${late ? "font-semibold text-red-600" : ""}`}>· {late ? "was due" : "due"} {format(parseISO(i.due), "d MMM yyyy")}</span>}</div>
                   <div className="text-sm font-medium">{i.title}</div>
                   {i.detail && <div className="line-clamp-2 text-xs text-gray-600" title={i.detail}>{i.detail}</div>}
                 </div>
-                <div className="flex shrink-0 items-center gap-1 pt-3">
+                <div className="ml-7 flex shrink-0 flex-wrap items-center gap-1 sm:ml-0 sm:pt-3">
                   {done[i.key] ? <span className="text-[11px] text-emerald-700">✓ {done[i.key]}</span> : <>
                     {i.inline && <>
                       <button disabled={busy === i.key} onClick={() => act(i, "accept")} className="btn-primary py-0 text-[11px]">{i.inline.accept}</button>
