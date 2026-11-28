@@ -76,13 +76,23 @@ async function clear(db: Db, keyPrefix: string, keepKeys: Set<string>) {
 }
 
 export async function runFeeCheck(db: Db, monthsBack = 6) {
-  const stats = { markets: 0, months: 0, ok: 0, problems: 0, one_off: 0 };
+  const stats = { markets: 0, months: 0, ok: 0, problems: 0, one_off: 0, store_lines: 0, minimums: 0 };
   const today = new Date();
   const start = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - monthsBack, 1));
   const from = start.toISOString().slice(0, 10);
 
   const { data: markets } = await db.from("markets").select("id,code,name,currency,xero_contacts,sales_source").neq("xero_contacts", "{}");
   const { data: terms } = await db.from("fee_terms").select("market_id,fee_type,rate_pct,currency").eq("fee_type", "royalty");
+  const { data: allMarkets } = await db.from("markets").select("id,parent_id,code,name");
+  const { data: stores } = await db.from("stores").select("id,market_id,name,aliases");
+  const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, "");
+  // a market's invoices can cover stores in its child markets (SEA -> Thailand)
+  const storeFor = (marketId: string, outlet: string) => {
+    if (!outlet) return null;
+    const scope = new Set([marketId, ...(allMarkets ?? []).filter((x) => x.parent_id === marketId).map((x) => x.id)]);
+    return (stores ?? []).find((st) => scope.has(st.market_id) &&
+      [st.name, ...(st.aliases ?? [])].some((n: string) => norm(n) === norm(outlet) || norm(outlet).startsWith(norm(n))))?.id ?? null;
+  };
 
   for (const m of markets ?? []) {
     stats.markets++;
@@ -135,6 +145,12 @@ export async function runFeeCheck(db: Db, monthsBack = 6) {
       const p = parseRoyalty(l.descr ?? "", h.d);
       const share = num(h.sub) ? Math.min(1, num(l.orig) / num(h.sub)) : 1;
       byPeriod.set(p.period, [...(byPeriod.get(p.period) ?? []), { inv: h, p, amt: num(l.orig), share }]);
+      await db.from("royalty_lines").upsert({
+        market_id: m.id, store_id: storeFor(m.id, p.outlet), period: `${p.period}-01`, outlet: p.outlet || "",
+        basis: p.basis, rate_pct: p.rate, invoiced: Math.round(num(l.orig) * 100) / 100, currency: h.currencycode,
+        invoice_number: l.inv, checked_at: new Date().toISOString(),
+      }, { onConflict: "invoice_number,period,outlet" });
+      stats.store_lines++;
     }
     const months = new Set<string>([...byPeriod.keys(), ...[...sales.entries()].filter(([, v]) => v > 1000).map(([k]) => k)]);
     for (const period of [...months].sort()) {
@@ -212,5 +228,61 @@ export async function runFeeCheck(db: Db, monthsBack = 6) {
     }
     await clear(db, keyBase, keep);
   }
+  stats.minimums = await runMinimums(db);
   return stats;
+}
+
+// Royalty minimums per store: each trading store's agreement year runs from
+// its opening date. Royalty invoiced so far is projected to a full year and
+// compared with the minimum in the market's (or parent market's) fee terms.
+async function runMinimums(db: Db) {
+  const today = new Date();
+  const { data: stores } = await db.from("stores").select("id,market_id,name,opened_on,status,minimum_applies").eq("status", "trading").eq("minimum_applies", true);
+  const { data: markets } = await db.from("markets").select("id,parent_id,name,code");
+  const { data: mins } = await db.from("fee_terms").select("market_id,amount,currency,basis").eq("fee_type", "minimum");
+  let n = 0;
+  for (const st of stores ?? []) {
+    const mk = markets?.find((x) => x.id === st.market_id);
+    const term = mins?.find((t) => t.market_id === st.market_id) ?? mins?.find((t) => t.market_id === mk?.parent_id);
+    if (!term?.amount) continue;
+    const key = `fee:${mk?.code}:minimum:${st.id}`;
+    if (!st.opened_on) {
+      await db.from("minimum_checks").upsert({ market_id: st.market_id, store_id: st.id, year_start: "1900-01-01", minimum: term.amount, currency: term.currency,
+        status: "n/a", notes: "Opening date not recorded - add it on the market page so the agreement year can be worked out.", checked_at: today.toISOString() },
+        { onConflict: "store_id,year_start" });
+      continue;
+    }
+    // current agreement year
+    const opened = new Date(`${st.opened_on}T00:00:00Z`);
+    const ys = new Date(opened);
+    while (new Date(Date.UTC(ys.getUTCFullYear() + 1, ys.getUTCMonth(), ys.getUTCDate())) <= today) ys.setUTCFullYear(ys.getUTCFullYear() + 1);
+    const yearStart = ys.toISOString().slice(0, 10);
+    const { data: lines } = await db.from("royalty_lines").select("period,invoiced,currency").eq("store_id", st.id).gte("period", `${yearStart.slice(0, 7)}-01`);
+    const same = (lines ?? []).filter((l) => !term.currency || l.currency === term.currency);
+    const toDate = same.reduce((s, l) => s + Number(l.invoiced), 0);
+    const lastPeriod = same.map((l) => l.period).sort().pop();
+    const coveredTo = lastPeriod ? new Date(Date.UTC(Number(lastPeriod.slice(0, 4)), Number(lastPeriod.slice(5, 7)), 0)) : ys;
+    const days = Math.max(0, Math.round((coveredTo.getTime() - ys.getTime()) / 86400_000) + 1);
+    const minimum = Number(term.amount);
+    const prorata = Math.round((minimum * days) / 365);
+    const projected = days ? Math.round((toDate / days) * 365) : 0;
+    let status = "on_track";
+    if (days < 60) status = "too_early";
+    else if (projected < 0.85 * minimum) status = "shortfall";
+    else if (projected < minimum) status = "at_risk";
+    const notes = `${st.name}: ${term.currency} ${Math.round(toDate).toLocaleString()} royalty invoiced over ${days} days of the agreement year from ${yearStart}` +
+      ` (pro-rata minimum ${term.currency} ${prorata.toLocaleString()}); projected ${term.currency} ${projected.toLocaleString()} vs minimum ${minimum.toLocaleString()}.` +
+      (lines && same.length < lines.length ? " Some invoices are in another currency and were left out." : "");
+    await db.from("minimum_checks").upsert({ market_id: st.market_id, store_id: st.id, year_start: yearStart, minimum, currency: term.currency,
+      royalty_to_date: Math.round(toDate), days_elapsed: days, prorata_due: prorata, projected, status, notes, checked_at: today.toISOString() },
+      { onConflict: "store_id,year_start" });
+    if ((status === "shortfall" || status === "at_risk") && days >= 90) {
+      await raise(db, key, st.market_id, `${mk?.name} - ${st.name}: royalty ${status === "shortfall" ? "below" : "close to"} the annual minimum`, notes, status === "shortfall" ? "high" : "medium");
+    } else {
+      await db.from("issues").update({ status: "resolved", resolved_at: today.toISOString().slice(0, 10), resolution: "Back on track against the minimum." })
+        .eq("source_ref", key).neq("status", "resolved");
+    }
+    n++;
+  }
+  return n;
 }

@@ -7,6 +7,7 @@ import { sb } from "@/lib/supabase/client";
 import { must, useInvalidate, useMe } from "@/lib/hooks";
 import { renderMarkdown } from "@/lib/markdown";
 import { Empty } from "@/components/ui";
+import PrintButton from "@/components/PrintButton";
 
 type Briefing = { id: string; week_start: string; body: string; generated_at: string };
 
@@ -40,12 +41,13 @@ export default function BriefingPage() {
           <h1 className="text-2xl font-bold">Weekly briefing</h1>
           <p className="text-sm text-gray-500">A one-page update on the international business, written every Monday morning from what changed in the Hub.</p>
         </div>
-        {me?.role === "admin" && <button onClick={generate} disabled={busy} className="btn-ghost">{busy ? "Writing… (about a minute)" : "Refresh this week's"}</button>}
+        <div className="flex gap-2">{current && <PrintButton />}
+        {me?.role === "admin" && <button onClick={generate} disabled={busy} className="btn-ghost">{busy ? "Writing… (about a minute)" : "Refresh this week's"}</button>}</div>
       </div>
       {err && <p className="text-sm text-red-600">{err}</p>}
       {isLoading ? <p className="text-sm text-gray-400">Loading…</p> : !current ? <Empty>No briefing yet. The first one is written on Monday morning.</Empty> : (
-        <div className="grid gap-4 lg:grid-cols-[200px_1fr]">
-          <div className="card p-2">
+        <div className="grid gap-4 lg:grid-cols-[200px_1fr] print:block">
+          <div className="card p-2 no-print">
             <ul>{list.map((b) => (
               <li key={b.id}><button onClick={() => setSel(b.id)} className={`w-full rounded px-2 py-1.5 text-left text-sm ${current.id === b.id ? "bg-brand-50 font-semibold text-brand-700" : "hover:bg-gray-50"}`}>
                 Week of {format(parseISO(b.week_start), "d MMM yyyy")}</button></li>

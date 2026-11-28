@@ -7,6 +7,7 @@ import { sb } from "@/lib/supabase/client";
 import { must, useInvalidate, useMarkets, useMe } from "@/lib/hooks";
 import { renderMarkdown } from "@/lib/markdown";
 import { Empty, Section } from "@/components/ui";
+import PrintButton from "@/components/PrintButton";
 
 type Pack = {
   id: string; market_id: string; period: string; currency: string; generated_at: string; commentary: string | null;
@@ -64,6 +65,7 @@ export default function PnlPage() {
           <select value={period} onChange={(e) => setPeriod(e.target.value)} className="input w-auto">
             {months.map((m) => <option key={m} value={m}>{format(parseISO(`${m}-01`), "MMMM yyyy")}</option>)}
           </select>
+          {pack && <PrintButton />}
           {(me?.role === "admin" || me?.role === "member") && (
             <button onClick={build} disabled={busy || !code} className="btn-primary">{busy ? "Building… (about a minute)" : pack ? "Rebuild pack" : "Build pack"}</button>
           )}

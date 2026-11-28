@@ -7,6 +7,7 @@ import { format, parseISO } from "date-fns";
 import { sb } from "@/lib/supabase/client";
 import { must, useInvalidate, useMarkets, useMe } from "@/lib/hooks";
 import { Empty, Section } from "@/components/ui";
+import PrintButton from "@/components/PrintButton";
 
 type Check = {
   id: string; market_id: string; period: string; fee_type: string; currency: string | null; partner_sales: number | null;
@@ -43,6 +44,24 @@ export default function FeesPage() {
     queryFn: async () => (await must(sb().from("fee_invoices").select("*").order("invoice_date", { ascending: false }))) as OneOff[],
   });
 
+  const { data: storeLines = [] } = useQuery({
+    queryKey: ["royalty_lines", "all"],
+    queryFn: async () => (await must(sb().from("royalty_lines").select("store_id,market_id,period,invoiced,basis,currency,invoice_number,stores(name,market_id)").order("period"))) as
+      { store_id: string | null; market_id: string; period: string; invoiced: number; basis: number | null; currency: string; invoice_number: string; stores: { name: string; market_id: string } | null }[],
+  });
+  const storeRows = useMemo(() => {
+    const m = new Map<string, { name: string; marketId: string; ccy: string; byPeriod: Record<string, { inv: number; basis: number | null }> }>();
+    for (const l of storeLines) {
+      const k = l.store_id ?? `?${l.market_id}`;
+      const row = m.get(k) ?? { name: l.stores?.name ?? "Unmatched outlet", marketId: l.stores?.market_id ?? l.market_id, ccy: l.currency, byPeriod: {} };
+      const cur = row.byPeriod[l.period] ?? { inv: 0, basis: 0 };
+      row.byPeriod[l.period] = { inv: cur.inv + Number(l.invoiced), basis: (cur.basis ?? 0) + Number(l.basis ?? 0) };
+      m.set(k, row);
+    }
+    return [...m.values()].sort((a, b) => a.marketId.localeCompare(b.marketId) || a.name.localeCompare(b.name));
+  }, [storeLines]);
+  const storePeriods = useMemo(() => [...new Set(storeLines.map((l) => l.period))].sort(), [storeLines]);
+
   const periods = useMemo(() => [...new Set(checks.map((c) => c.period))].sort(), [checks]);
   const rows = useMemo(() => markets.filter((m) => checks.some((c) => c.market_id === m.id)), [markets, checks]);
   const problems = checks.filter((c) => ["variance", "missing", "overdue"].includes(c.status));
@@ -69,6 +88,7 @@ export default function FeesPage() {
             and whether it has been paid. Problems are raised in the Issues log automatically and clear themselves once fixed.
           </p>
         </div>
+        <PrintButton />
         {me?.role === "admin" && (
           <div className="text-right">
             <button onClick={runNow} disabled={busy} className="btn-primary">{busy ? "Checking…" : "Run check now"}</button>
@@ -136,6 +156,32 @@ export default function FeesPage() {
           Singapore and UK sales come from their own Xero; Texas from Toast. South East Asia, Florida and Hong Kong have no sales feed yet, so only the invoice maths and payment are checked.
           A 10% credit on Singapore invoices is the withholding tax; make sure each WHT certificate is on file.
         </p>
+      </Section>
+
+      <Section title="Royalties by store">
+        {storeRows.length === 0 ? <Empty>No store-level royalties yet.</Empty> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead><tr className="text-gray-500"><th className="py-1 text-left">Store</th><th className="text-left">Market</th>
+                {storePeriods.map((p) => <th key={p} className="px-2 text-right font-normal">{format(parseISO(p), "MMM yy")}</th>)}<th className="px-2 text-right">Total</th></tr></thead>
+              <tbody className="divide-y divide-gray-100">{storeRows.map((r) => {
+                const tot = Object.values(r.byPeriod).reduce((a, x) => a + x.inv, 0);
+                return (
+                  <tr key={r.name + r.marketId}>
+                    <td className="py-1.5 font-medium">{r.name}</td>
+                    <td className="text-gray-500">{markets.find((m) => m.id === r.marketId)?.code}</td>
+                    {storePeriods.map((p) => {
+                      const c = r.byPeriod[p];
+                      return <td key={p} className="px-2 text-right tabular-nums" title={c?.basis ? `Sales basis ${Math.round(c.basis).toLocaleString()}` : ""}>{c ? Math.round(c.inv).toLocaleString() : "·"}</td>;
+                    })}
+                    <td className="px-2 text-right font-semibold tabular-nums">{r.ccy} {Math.round(tot).toLocaleString()}</td>
+                  </tr>
+                );
+              })}</tbody>
+            </table>
+          </div>
+        )}
+        <p className="mt-2 text-[11px] text-gray-400">Royalty invoiced per store per month (invoice currency). Hover a figure for the sales it was based on. Minimums are shown on each market&rsquo;s page.</p>
       </Section>
 
       <Section title="One-off fees (franchise, territory, development)">
