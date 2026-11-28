@@ -9,6 +9,7 @@ import { computeInterest } from "@/lib/lateinterest";
 import { runRecharges } from "@/lib/recharges";
 import { runWht } from "@/lib/wht";
 import { refreshFirms } from "@/lib/firms";
+import { findPartnerContacts } from "@/lib/partnercontacts";
 import { queueRefreshes } from "@/lib/knowledgegen";
 import { buildPack } from "@/lib/pnl";
 import { generateBriefing, mondayOf } from "@/lib/briefing";
@@ -73,6 +74,7 @@ export async function GET(req: Request) {
     // 2e. firms register: fees from Xero, email frequency
     try {
       await refreshFirms(db);
+      await findPartnerContacts(db);   // partner invoice/finance contacts -> suggested contacts
     } catch (e) {
       console.error("[daily] firms refresh failed", e instanceof Error ? e.message : e);
     }
