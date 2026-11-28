@@ -18,7 +18,7 @@ import type { Market } from "@/lib/types";
 type Doc = { id: string; kind: string; url: string | null; storage_path: string | null; title: string; sharepoint_status: string };
 type Ev = { id: string; market_id: string | null; title: string; starts_on: string; status: "open" | "in_progress" | "filed" | "not_required"; filed_on: string | null;
   filed_by: string | null; reference: string | null; document_id: string | null; action_id: string | null; notes: string | null;
-  obligations: { stream: string; entity: string | null; authority: string | null; evidence: string | null; needs_copy: boolean; owner_text: string | null; needs_verification: boolean; frequency: string } | null;
+  obligations: { stream: string; entity: string | null; authority: string | null; evidence: string | null; needs_copy: boolean; owner_text: string | null; needs_verification: boolean; frequency: string; owed_by: string; verified_at: string | null } | null;
   documents: Doc | null;
   suggestion: { url: string; title: string | null; reference: string | null; filed_on: string | null; confidence: string; reason: string } | null };
 type Search = { id: string; status: string; checked: number; found: number; notes: string | null; error: string | null; created_at: string };
@@ -80,7 +80,7 @@ export default function RegistersPage() {
   const { data: events = [], isLoading } = useQuery({
     queryKey: ["compliance_events"],
     queryFn: async () => (await must(sb().from("events")
-      .select("id,market_id,title,starts_on,status,filed_on,filed_by,reference,document_id,action_id,notes,suggestion,obligations!inner(stream,entity,authority,evidence,needs_copy,owner_text,needs_verification,frequency),documents(id,kind,url,storage_path,title,sharepoint_status)")
+      .select("id,market_id,title,starts_on,status,filed_on,filed_by,reference,document_id,action_id,notes,suggestion,obligations!inner(stream,entity,authority,evidence,needs_copy,owner_text,needs_verification,frequency,owed_by,verified_at),documents(id,kind,url,storage_path,title,sharepoint_status)")
       .eq("kind", "deadline").eq("obligations.needs_copy", true)
       .gte("starts_on", format(subMonths(new Date(), 24), "yyyy-MM-dd")).lte("starts_on", format(addDays(new Date(), 400), "yyyy-MM-dd"))
       .order("starts_on"))) as Ev[],
@@ -203,7 +203,7 @@ export default function RegistersPage() {
                     <tr className="align-top">
                       <td className={`whitespace-nowrap py-1.5 ${late ? "font-semibold text-red-600" : ""}`}>{format(parseISO(e.starts_on), "d MMM yyyy")}{late && <div className="text-[10px]">overdue</div>}</td>
                       <td>{m?.name ?? "Group"}{o?.entity && <div className="text-[10px] text-gray-500">{o.entity}</div>}</td>
-                      <td className="max-w-xs">{e.title}<div className="text-[10px] text-gray-500">{[o?.authority, o?.evidence && `keep: ${o.evidence}`].filter(Boolean).join(" · ")}{o?.needs_verification && <span className="ml-1 text-amber-700">date to confirm</span>}</div></td>
+                      <td className="max-w-xs">{e.title}<div className="text-[10px] text-gray-500">{[o?.authority, o?.evidence && `keep: ${o.evidence}`].filter(Boolean).join(" · ")}{o?.owed_by === "partner" && <span className="ml-1 text-brand-700">owed to us by the partner</span>}{o?.needs_verification ? <span className="ml-1 text-amber-700">date to confirm</span> : o?.verified_at ? <span className="ml-1 text-emerald-700">✓ date verified</span> : null}</div></td>
                       <td className="whitespace-nowrap">{o?.owner_text ?? "—"}</td>
                       <td>{canWrite ? (
                         <select value={e.status} onChange={(x) => patch(e, { status: x.target.value as Ev["status"], ...(x.target.value === "filed" && !e.filed_on ? { filed_on: today, filed_by: me?.full_name ?? me?.email ?? null } : {}) })}

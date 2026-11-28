@@ -13,7 +13,7 @@ import type { sbAdmin } from "./supabase/server";
 import { agentLoop } from "./agent";
 
 type Db = ReturnType<typeof sbAdmin>;
-type Freq = "once" | "monthly" | "quarterly" | "annual";
+type Freq = "once" | "weekly" | "monthly" | "quarterly" | "half_yearly" | "annual";
 
 // no nullable fields: the structured-output API allows at most 16 union-typed parameters.
 // "" (or "unknown") means not stated; converted to null below.
@@ -23,7 +23,7 @@ const Extract = z.object({
     obligation_id: z.string(),
     applies: z.enum(["yes", "no", "uncertain"]),
     internal: z.boolean().describe("true for an internal Yo-Chi routine (meetings, our own invoicing) with no outside rule"),
-    frequency: z.enum(["once", "monthly", "quarterly", "annual", "unknown"]),
+    frequency: z.enum(["once", "weekly", "monthly", "quarterly", "half_yearly", "annual", "unknown"]),
     next_due: S("the next due date on or after today, YYYY-MM-DD"),
     due_rule: S("the rule in words"),
     authority: S("who it is lodged with"),
@@ -35,7 +35,8 @@ const Extract = z.object({
   })),
   missing: z.array(z.object({
     title: z.string(),
-    frequency: z.enum(["once", "monthly", "quarterly", "annual"]),
+    frequency: z.enum(["once", "weekly", "monthly", "quarterly", "half_yearly", "annual"]),
+    owed_by: z.enum(["us", "partner"]).describe("us = a Yo-Chi entity must lodge/do it; partner = the partner owes it to us (we check it arrived)"),
     next_due: S("YYYY-MM-DD"),
     due_rule: S("the rule in words"),
     authority: S("who it is lodged with"),
@@ -53,7 +54,7 @@ export type ObFinding = {
   id: string; obligation_id: string | null; title: string;
   kind: "match" | "difference" | "not_applicable" | "uncertain" | "internal" | "new";
   hub: { frequency: string; next_due: string | null; first_due: string } | null;
-  official: { frequency: Freq | null; next_due: string | null; due_rule: string | null; authority: string | null; entity: string | null; stream: string | null;
+  official: { frequency: Freq | null; next_due: string | null; due_rule: string | null; authority: string | null; entity: string | null; stream: string | null; owed_by?: "us" | "partner";
     entity_facts: string | null; source_url: string | null; quote: string | null; confidence: string | null; note: string | null };
   decision: string | null;
 };
@@ -71,8 +72,16 @@ function addMonths(iso: string, n: number) {
   return t.toISOString().slice(0, 10);
 }
 export function schedule(first: string, freq: string, from: string, to: string) {
-  const step = freq === "monthly" ? 1 : freq === "quarterly" ? 3 : freq === "annual" ? 12 : 0;
   const out: string[] = [];
+  if (freq === "weekly") {
+    for (let k = 0; k < 2000; k++) {
+      const d = new Date(Date.parse(first) + k * 7 * 86400_000).toISOString().slice(0, 10);
+      if (d > to) break;
+      if (d >= from) out.push(d);
+    }
+    return out;
+  }
+  const step = freq === "monthly" ? 1 : freq === "quarterly" ? 3 : freq === "half_yearly" ? 6 : freq === "annual" ? 12 : 0;
   if (!step) return first >= from && first <= to ? [first] : [];
   for (let k = 0; k < 1000; k++) {
     const d = addMonths(first, k * step);
@@ -103,7 +112,7 @@ export async function verifyObligations(db: Db, runId: string, opts: { reuseNote
     const steps: { tool: string; input: unknown }[] = [];
     const sources: { kind: string; title: string; url?: string }[] = [];
     const list = obs.map((o) => `- [${o.id}] ${o.title} | ${o.frequency}, next in the Hub ${nextOf(o.id) ?? "none"} (anchor ${o.first_due}) | entity: ${o.entity ?? "?"} | authority: ${o.authority ?? "internal"}${o.description ? ` | ${o.description.slice(0, 200)}` : ""}`).join("\n");
-    const notes = opts.reuseNotes && run.notes ? String(run.notes) : await agentLoop(`Verify the compliance calendar for ${m ? `${m.name} (${m.code}); partner ${m.partner_name ?? "?"}; structure ${m.structure ?? "?"}; entities ${m.entities ?? "?"}; SharePoint folder 1.International Confidential/${m.sharepoint_folder ?? ""}` : "Yo-Chi group (Australian entities: Yochi IP Pty Ltd and the group's international obligations)"}. Today is ${today}.
+    const notes = opts.reuseNotes && (run.research || run.notes) ? String(run.research || run.notes) : await agentLoop(`Verify the compliance calendar for ${m ? `${m.name} (${m.code}); partner ${m.partner_name ?? "?"}; structure ${m.structure ?? "?"}; entities ${m.entities ?? "?"}; SharePoint folder 1.International Confidential/${m.sharepoint_folder ?? ""}` : "Yo-Chi group (Australian entities: Yochi IP Pty Ltd and the group's international obligations)"}. Today is ${today}.
 The Hub's obligations (dates were taken from a plan and have never been checked):
 ${list}
 ${fees?.length ? `Fee terms on file (contract dates come from the executed agreement): ${JSON.stringify(fees)}` : ""}
@@ -113,11 +122,11 @@ For EACH obligation:
 2. Work out OUR entity's facts that set the date: financial year end, incorporation / registration date, VAT/GST filing period assigned, payroll or sales-tax filing frequency assigned. Use search_sharepoint and read_document (registration certificates, ACRA/Companies House profiles, tax registration letters, accounts), search_hub, and the data lake (Xero organisation financial year) - and search_emails if available. Say where each fact came from.
 3. Contract items (royalties, partner invoices, reports): check the due date against the executed agreement's clause. Internal routines (P&L meetings, our own invoicing runs) have no outside rule - mark them internal.
 4. Give: does it apply to us (yes / no / uncertain), frequency, the next due date on or after ${today}, the rule in words, the source link and quote, the entity facts used, and your confidence.
-Then list any obligation this market's entities clearly have that is NOT in the list (e.g. US BOI/FinCEN, FBAR, state sales-tax or payroll filings, UK PAYE/confirmation, SG GST/CPF, Australian TP / CbC / foreign-income items), with the same details.
+Then list any obligation this market's entities clearly have that is NOT in the list (frequencies: once, weekly, monthly, quarterly, half_yearly, annual; say whether WE must do it or the PARTNER owes it to us) (e.g. US BOI/FinCEN, FBAR, state sales-tax or payroll filings, UK PAYE/confirmation, SG GST/CPF, Australian TP / CbC / foreign-income items), with the same details.
 Facts only; say "could not confirm" rather than guessing.`,
       "ask", { run: null, action: null, visibleMarkets: run.market_id ? [run.market_id] : (allMarkets ?? []).map((x) => x.id), isAdmin: true, marketCode: m?.code ?? null, sources }, steps, db, { maxTokens: 32000 });
     if (notes.length < 400) throw new Error("The research ran out of steps before reporting. Try again.");
-    await db.from("obligation_verifications").update({ notes: notes.slice(0, 100000) }).eq("id", runId);  // kept even if the extraction fails
+    await db.from("obligation_verifications").update({ research: notes.slice(0, 200000) }).eq("id", runId);  // kept even if the extraction fails
 
     const client = new Anthropic();
     const res = await client.beta.messages.parse({
@@ -156,7 +165,7 @@ SOURCES: ${JSON.stringify(sources.filter((s) => s.url).slice(0, 40))}` }],
     for (const n of x.missing) {
       if (obs.some((o) => o.title.toLowerCase() === n.title.toLowerCase())) continue;
       findings.push({ id: crypto.randomUUID(), obligation_id: null, title: n.title, kind: "new", hub: null, decision: null,
-        official: { frequency: n.frequency, next_due: isDate(n.next_due) ? n.next_due : null, due_rule: nz(n.due_rule), authority: nz(n.authority), entity: nz(n.entity), stream: n.stream,
+        official: { frequency: n.frequency, next_due: isDate(n.next_due) ? n.next_due : null, due_rule: nz(n.due_rule), authority: nz(n.authority), entity: nz(n.entity), stream: n.stream, owed_by: n.owed_by,
           entity_facts: null, source_url: nz(n.source_url), quote: nz(n.quote), confidence: null, note: nz(n.note) } });
     }
     await db.from("obligation_verifications").update({ status: "done", error: null, findings, notes: nz(x.notes), finished_at: new Date().toISOString() }).eq("id", runId);
@@ -201,7 +210,8 @@ async function redate(db: Db, obligationId: string, why: string) {
 //  accept: difference -> correct the obligation and re-date the calendar; match -> mark verified;
 //          not_applicable -> retire it (open deadlines marked not required); new -> add it.
 //  keep:   leave the Hub as it is (a match is still marked verified).
-export async function decideObligation(db: Db, runId: string, findingId: string, decision: "accept" | "keep", who: string) {
+export type ObEdit = { frequency?: Freq; next_due?: string; owed_by?: "us" | "partner" };
+export async function decideObligation(db: Db, runId: string, findingId: string, decision: "accept" | "keep", who: string, edit: ObEdit = {}) {
   const { data: run } = await db.from("obligation_verifications").select("*").eq("id", runId).single();
   if (!run) throw new Error("Verification not found");
   const findings = run.findings as ObFinding[];
@@ -209,6 +219,12 @@ export async function decideObligation(db: Db, runId: string, findingId: string,
   if (!f) throw new Error("Finding not found");
   if (f.decision) throw new Error("Already decided");
   const now = new Date().toISOString();
+  // the reviewer may correct the frequency, date or who owes it before accepting
+  if (edit.frequency && ["once", "weekly", "monthly", "quarterly", "half_yearly", "annual"].includes(edit.frequency)) f.official.frequency = edit.frequency;
+  if (edit.next_due && isDate(edit.next_due)) f.official.next_due = edit.next_due;
+  if (edit.owed_by === "us" || edit.owed_by === "partner") f.official.owed_by = edit.owed_by;
+  // an unconfirmed item becomes a correction once the reviewer supplies the date
+  if (f.kind === "uncertain" && decision === "accept" && f.obligation_id && isDate(edit.next_due) && f.official.frequency) f.kind = "difference";
   const o = f.official;
   const evidence = { verified_at: now, verified_by: who, needs_verification: false, source_url: o.source_url, source_quote: o.quote?.slice(0, 2000) ?? null,
     entity_facts: o.entity_facts, ...(o.due_rule ? { due_rule: o.due_rule } : {}) };
@@ -216,7 +232,7 @@ export async function decideObligation(db: Db, runId: string, findingId: string,
   let result = "";
   if (decision === "accept") {
     if (f.kind === "difference" && f.obligation_id && o.next_due && o.frequency) {
-      await db.from("obligations").update({ ...evidence, frequency: o.frequency, first_due: o.next_due, ...(o.authority ? { authority: o.authority } : {}) }).eq("id", f.obligation_id);
+      await db.from("obligations").update({ ...evidence, frequency: o.frequency, first_due: o.next_due, ...(o.authority ? { authority: o.authority } : {}), ...(o.owed_by ? { owed_by: o.owed_by } : {}) }).eq("id", f.obligation_id);
       result = `re-dated, ${(await redate(db, f.obligation_id, why)).moved} task(s) moved`;
     } else if ((f.kind === "match" || f.kind === "internal") && f.obligation_id) {
       await db.from("obligations").update(evidence).eq("id", f.obligation_id);
@@ -231,7 +247,7 @@ export async function decideObligation(db: Db, runId: string, findingId: string,
       result = "retired";
     } else if (f.kind === "new" && o.frequency && o.next_due) {
       const { data: ins } = await db.from("obligations").insert({ market_id: run.market_id, stream: ["setup", "agreements", "tax", "accounting", "statutory", "commercial"].includes(o.stream ?? "") ? o.stream : "statutory",
-        title: f.title, frequency: o.frequency, first_due: o.next_due, authority: o.authority, entity: o.entity, ...evidence }).select("id").single();
+        title: f.title, frequency: o.frequency, first_due: o.next_due, authority: o.authority, entity: o.entity, owed_by: o.owed_by ?? "us", ...evidence }).select("id").single();
       if (ins) { await db.rpc("generate_events", { p_months: 15 }); f.obligation_id = ins.id; }
       result = "added";
     } else throw new Error("This finding has no confirmed date to apply - keep the Hub's, or check it with the adviser");

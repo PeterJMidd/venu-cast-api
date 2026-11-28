@@ -34,18 +34,18 @@ export async function GET(req: Request) {
     const today = new Date();
     const iso = (d: Date) => d.toISOString().slice(0, 10);
     const { data: due } = await db.from("events")
-      .select("id, title, starts_on, market_id, obligation_id, obligations(stream, lead_days, owner_id, owner_text, description)")
+      .select("id, title, starts_on, market_id, obligation_id, obligations(stream, lead_days, owner_id, owner_text, description, frequency, owed_by)")
       .is("action_id", null).not("obligation_id", "is", null)
       .gte("starts_on", iso(today)).lte("starts_on", iso(new Date(today.getTime() + 45 * 86400_000)));
     type Ev = { id: string; title: string; starts_on: string; market_id: string | null;
-      obligations: { stream: string; lead_days: number; owner_id: string | null; owner_text: string | null; description: string | null } | null };
+      obligations: { stream: string; lead_days: number; owner_id: string | null; owner_text: string | null; description: string | null; frequency: string; owed_by: string } | null };
     for (const e of (due ?? []) as unknown as Ev[]) {
       const o = e.obligations;
-      if (!o) continue;
+      if (!o || o.frequency === "weekly") continue;   // weekly items stay on the calendar, no task each week
       const days = (new Date(e.starts_on).getTime() - today.getTime()) / 86400_000;
       if (days > o.lead_days) continue;
       const { data: a } = await db.from("actions").insert({
-        title: e.title, description: o.description, market_id: e.market_id, stream: o.stream, due_date: e.starts_on,
+        title: o.owed_by === "partner" ? `Check received: ${e.title}` : e.title, description: o.description, market_id: e.market_id, stream: o.stream, due_date: e.starts_on,
         assignee_id: o.owner_id, assignee_text: o.owner_id ? null : o.owner_text, source: "system", sync_dirty: false,
       }).select("id").single();
       if (a) {

@@ -8,7 +8,7 @@ import { format, parseISO } from "date-fns";
 import { sb } from "@/lib/supabase/client";
 import { must, useInvalidate, useMarkets, useMe } from "@/lib/hooks";
 
-type Official = { frequency: string | null; next_due: string | null; due_rule: string | null; authority: string | null; entity_facts: string | null;
+type Official = { frequency: string | null; next_due: string | null; owed_by?: "us" | "partner"; due_rule: string | null; authority: string | null; entity_facts: string | null;
   source_url: string | null; quote: string | null; confidence: string | null; note: string | null };
 type Finding = { id: string; obligation_id: string | null; title: string; kind: "match" | "difference" | "not_applicable" | "uncertain" | "internal" | "new";
   hub: { frequency: string; next_due: string | null } | null; official: Official; decision: string | null };
@@ -19,7 +19,7 @@ const KIND: Record<Finding["kind"], { label: string; cls: string; accept?: strin
   difference: { label: "≠ Date or frequency wrong", cls: "text-red-600 font-semibold", accept: "Use the verified date" },
   new: { label: "+ Missing from the Hub", cls: "text-amber-700 font-semibold", accept: "Add it" },
   not_applicable: { label: "✗ Doesn't apply to us", cls: "text-amber-700 font-semibold", accept: "Retire it" },
-  uncertain: { label: "? Could not confirm", cls: "text-gray-600" },
+  uncertain: { label: "? Could not confirm", cls: "text-gray-600", accept: "Use my date" },
   match: { label: "✓ Correct", cls: "text-emerald-700", accept: "Confirm" },
   internal: { label: "Internal routine", cls: "text-gray-500", accept: "Confirm" },
 };
@@ -34,6 +34,8 @@ export default function ComplianceVerification() {
   const [open, setOpen] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [edits, setEdits] = useState<Record<string, { frequency?: string; next_due?: string; owed_by?: string }>>({});
+  const [adjusting, setAdjusting] = useState<string | null>(null);
   const { data: runs = [] } = useQuery({
     queryKey: ["obligation_verifications"],
     queryFn: async () => (await must(sb().from("obligation_verifications").select("*").order("created_at", { ascending: false }).limit(200))) as Run[],
@@ -60,7 +62,7 @@ export default function ComplianceVerification() {
   async function decide(run: Run, f: Finding, decision: "accept" | "keep") {
     setErr(null); setBusy(f.id);
     const r = await fetch("/api/admin/compliance-verify/decide", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ run_id: run.id, finding_id: f.id, decision }) });
+      body: JSON.stringify({ run_id: run.id, finding_id: f.id, decision, edit: edits[f.id] ?? {} }) });
     if (!r.ok) setErr((await r.json().catch(() => ({}))).error ?? `Error ${r.status}`);
     setBusy(null);
     invalidate("obligation_verifications", "obligations", "compliance_events", "events", "actions", "register_counts");
@@ -108,14 +110,28 @@ export default function ComplianceVerification() {
                             {o.confidence && <span className="ml-1 text-[10px] text-gray-400">({o.confidence} confidence)</span>}</div>
                           {f.decision ? <span className="text-[10px] text-gray-500">{f.decision.replace(/ at .*/, "")}</span>
                             : admin && <span className="flex gap-1">
-                              {KIND[f.kind].accept && (!["difference", "new"].includes(f.kind) || (o.next_due && o.frequency)) && <button disabled={busy === f.id} onClick={() => decide(run, f, "accept")} className="btn-primary py-0 text-[11px]">{KIND[f.kind].accept}</button>}
+                              {KIND[f.kind].accept && (!["difference", "new", "uncertain"].includes(f.kind) || ((edits[f.id]?.next_due ?? (f.kind === "uncertain" ? null : o.next_due)) && (edits[f.id]?.frequency ?? o.frequency))) && <button disabled={busy === f.id} onClick={() => decide(run, f, "accept")} className="btn-primary py-0 text-[11px]">{KIND[f.kind].accept}</button>}
                               {f.kind !== "internal" && <button disabled={busy === f.id} onClick={() => decide(run, f, "keep")} className="btn-ghost py-0 text-[11px]">{f.kind === "match" ? "Confirm" : "Keep the Hub's"}</button>}
+                              {["difference", "new", "uncertain"].includes(f.kind) && <button onClick={() => setAdjusting(adjusting === f.id ? null : f.id)} className="btn-ghost py-0 text-[11px]">Adjust</button>}
                             </span>}
                         </div>
                         <div className="mt-1 grid gap-x-4 text-[11px] text-gray-700 sm:grid-cols-2">
                           <div>Hub: {f.hub ? `${f.hub.frequency}, next ${d(f.hub.next_due)}` : "not in the Hub"}</div>
                           <div>Verified: {o.frequency ?? "?"}, next {d(o.next_due)}{o.authority ? ` · ${o.authority}` : ""}</div>
                         </div>
+                        {(adjusting === f.id && !f.decision) && (
+                          <div className="mt-1 flex flex-wrap items-center gap-2 rounded bg-brand-50/50 p-1.5 text-[11px]">
+                            <span className="text-gray-600">Accept as:</span>
+                            <select value={edits[f.id]?.frequency ?? o.frequency ?? ""} onChange={(e) => setEdits({ ...edits, [f.id]: { ...edits[f.id], frequency: e.target.value } })} className="input w-auto py-0 text-[11px]">
+                              <option value="">frequency…</option>{["once", "weekly", "monthly", "quarterly", "half_yearly", "annual"].map((x) => <option key={x} value={x}>{x.replace("_", "-")}</option>)}
+                            </select>
+                            <span>next due</span>
+                            <input type="date" value={edits[f.id]?.next_due ?? (f.kind === "uncertain" ? "" : o.next_due ?? "")} onChange={(e) => setEdits({ ...edits, [f.id]: { ...edits[f.id], next_due: e.target.value } })} className="input w-auto py-0 text-[11px]" />
+                            <select value={edits[f.id]?.owed_by ?? o.owed_by ?? "us"} onChange={(e) => setEdits({ ...edits, [f.id]: { ...edits[f.id], owed_by: e.target.value } })} className="input w-auto py-0 text-[11px]">
+                              <option value="us">we lodge / do it</option><option value="partner">partner owes it to us</option>
+                            </select>
+                          </div>
+                        )}
                         {o.due_rule && <div className="mt-1 text-[11px]"><span className="text-gray-500">Rule:</span> {o.due_rule}</div>}
                         {o.entity_facts && <div className="text-[11px]"><span className="text-gray-500">Our facts:</span> {o.entity_facts}</div>}
                         {o.quote && <blockquote className="mt-1 border-l-2 border-gray-300 pl-2 text-[11px] italic text-gray-600">{o.quote}</blockquote>}
