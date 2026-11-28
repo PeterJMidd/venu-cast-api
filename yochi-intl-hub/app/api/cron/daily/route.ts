@@ -8,6 +8,7 @@ import { runFeeCheck } from "@/lib/feecheck";
 import { runRecharges } from "@/lib/recharges";
 import { runWht } from "@/lib/wht";
 import { refreshFirms } from "@/lib/firms";
+import { queueRefreshes } from "@/lib/knowledgegen";
 import { buildPack } from "@/lib/pnl";
 import { generateBriefing, mondayOf } from "@/lib/briefing";
 import { buildGroupReview, buildMarketReview, reviewableMarkets } from "@/lib/review";
@@ -141,6 +142,10 @@ export async function GET(req: Request) {
       if (run) { await runAgent(db, run.id); lessons++; }
     }
     (stats as Record<string, number>).lessons = lessons;
+
+    // 3c. playbooks past their review date are re-checked against current sources
+    //     (one a day; the agents cron does the work)
+    (stats as Record<string, number>).rechecks = await queueRefreshes(db, { max: 1 });
 
     // 4. digests (only to people who have signed in at least once)
     const active = await signedInIds(db);

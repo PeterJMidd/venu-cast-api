@@ -66,6 +66,7 @@ export interface Contact {
 export interface Knowledge {
   id: string; title: string; category: string; market_id: string | null; country: string | null;
   body: string; sources: { title: string; url: string }[]; tags: string[]; updated_at: string;
+  reviewed_at: string | null; review_every_days: number | null; last_change_note: string | null;
 }
 
 export interface FeeTerm {

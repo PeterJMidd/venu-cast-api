@@ -232,7 +232,7 @@ export type ToolCtx = {
   visibleMarkets: string[]; isAdmin: boolean; marketCode: string | null; sources: Source[];
 };
 
-export async function agentLoop(task: string, mode: string, ctx: ToolCtx, steps: { tool: string; input: unknown }[], db: Db): Promise<string> {
+export async function agentLoop(task: string, mode: string, ctx: ToolCtx, steps: { tool: string; input: unknown }[], db: Db, opts: { maxTokens?: number } = {}): Promise<string> {
   const sources = ctx.sources;
     const client = new Anthropic();
     const lakeUrl = process.env.YOCHI_LAKE_MCP_URL;
@@ -246,9 +246,10 @@ export async function agentLoop(task: string, mode: string, ctx: ToolCtx, steps:
     let finalText = "";
 
     for (let turn = 0; turn < MAX_TURNS; turn++) {
-      const response = await client.beta.messages.create({
+      // streamed, so long pages (playbooks) are not cut off by request time limits
+      const response = await client.beta.messages.stream({
         model: MODEL,
-        max_tokens: 16000,
+        max_tokens: opts.maxTokens ?? 16000,
         betas: ["mcp-client-2025-11-20", "server-side-fallback-2026-07-01"],
         fallbacks: "default",
         thinking: { type: "adaptive" },
@@ -259,7 +260,7 @@ export async function agentLoop(task: string, mode: string, ctx: ToolCtx, steps:
           ? { mcp_servers: [{ type: "url" as const, url: lakeUrl, name: "yochi-lake", authorization_token: lakeToken }] }
           : {}),
         messages,
-      });
+      }).finalMessage();
 
       for (const b of response.content) {
         if (b.type === "web_search_tool_result" && Array.isArray(b.content)) {
