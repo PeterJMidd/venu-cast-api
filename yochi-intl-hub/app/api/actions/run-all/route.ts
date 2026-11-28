@@ -20,7 +20,7 @@ export async function POST(req: Request) {
   }
   const ids: string[] = Array.isArray(b.action_ids) ? b.action_ids.map(String) : [];
   if (!ids.length) return NextResponse.json({ error: "No actions" }, { status: 400 });
-  const res = await queueAll(db, ids, auth.me.id);
+  const res = await queueAll(db, ids, auth.me.id, b.mode === "propose" ? "propose" : "execute");
   waitUntil(processQueue(db));
   return NextResponse.json({ ok: true, ...res });
 }
