@@ -5,10 +5,12 @@
 //   then: missing invoice, sales basis variance, wrong rate, calculation error,
 //   unpaid past due date. Problems become issues (updated, never duplicated);
 //   issues clear themselves when the month checks out.
-// One-off fees (account 49050: franchise / territory / development) are listed
-// with their payment status; overdue ones are raised too.
+// Up-front fees (49050 franchise income and 21100 income received in advance,
+// all time) are listed with their payment status; overdue ones are raised too.
+// They feed the agreement fee register (feeschedule.ts).
 import type { sbAdmin } from "./supabase/server";
 import { lakeQuery } from "./lake";
+import { refreshSchedule } from "./feeschedule";
 
 type Db = ReturnType<typeof sbAdmin>;
 const YOCHI_IP = 15;
@@ -18,7 +20,7 @@ const ym = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).pad
 const num = (v: unknown) => (v == null || v === "" ? 0 : Number(v));
 
 type Line = { inv: string; d: string; account_code: string; descr: string; contact: string; orig: number };
-type Inv = { invoicenumber: string; status: number; currencycode: string; sub: number; due: number; paid: number; credited: number; dued: string | null; d: string; contact_name: string };
+type Inv = { invoicenumber: string; status: number; currencycode: string; sub: number; due: number; paid: number; credited: number; dued: string | null; d: string; contact_name: string; reference?: string | null };
 
 function parseRoyalty(descr: string, invDate: string) {
   const m = descr.match(/(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})\s+Royalt/i);
@@ -76,7 +78,7 @@ async function clear(db: Db, keyPrefix: string, keepKeys: Set<string>) {
 }
 
 export async function runFeeCheck(db: Db, monthsBack = 6) {
-  const stats = { markets: 0, months: 0, ok: 0, problems: 0, one_off: 0, store_lines: 0, minimums: 0 };
+  const stats = { markets: 0, months: 0, ok: 0, problems: 0, one_off: 0, store_lines: 0, minimums: 0, schedule: 0 };
   const today = new Date();
   const start = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - monthsBack, 1));
   const from = start.toISOString().slice(0, 10);
@@ -114,25 +116,8 @@ export async function runFeeCheck(db: Db, monthsBack = 6) {
     const keep = new Set<string>();
     const keyBase = `fee:${m.code}:`;
 
-    // ---- one-off fees (49050) ----
-    const oneOffNums = new Set(lines.filter((l) => l.account_code === "49050").map((l) => l.inv));
-    for (const n of oneOffNums) {
-      const h = inv.get(n);
-      if (!h) continue;
-      const l = lines.find((x) => x.inv === n)!;
-      await db.from("fee_invoices").upsert({
-        invoice_number: `${n}`, market_id: m.id, contact: h.contact_name, invoice_date: h.d, due_date: h.dued, status: ["DRAFT", "SUBMITTED", "DELETED", "AUTHORISED", "PAID", "VOIDED"][Number(h.status)] ?? String(h.status),
-        currency: h.currencycode, subtotal: num(h.sub), paid: num(h.paid), credited: num(h.credited), outstanding: num(h.due),
-        account: "Franchise income", description: (l.descr ?? "").replace(/^[^-]+ - /, "").slice(0, 500), checked_at: new Date().toISOString(),
-      });
-      stats.one_off++;
-      if (num(h.due) > 0 && h.dued && h.dued < today.toISOString().slice(0, 10) && Number(h.status) === 3) {
-        const key = `${keyBase}oneoff:${n}`;
-        keep.add(key);
-        await raise(db, key, m.id, `${m.name}: ${n} unpaid past due (${h.currencycode} ${num(h.due).toLocaleString()})`,
-          `One-off fee invoice ${n} (${(l.descr ?? "").replace(/^[^-]+ - /, "").slice(0, 160)}) was due ${h.dued} and ${h.currencycode} ${num(h.due).toLocaleString()} is still outstanding.`, "high");
-      }
-    }
+    // ---- up-front fees: 49050 franchise income + 21100 income in advance, all time ----
+    stats.one_off += await captureUpfront(db, m, contacts, keyBase, keep);
 
     // ---- royalties (49051), by month ----
     const term = terms?.find((t) => t.market_id === m.id);
@@ -229,7 +214,68 @@ export async function runFeeCheck(db: Db, monthsBack = 6) {
     await clear(db, keyBase, keep);
   }
   stats.minimums = await runMinimums(db);
+  stats.schedule = await refreshSchedule(db);
   return stats;
+}
+
+const STATUS_NAMES = ["DRAFT", "SUBMITTED", "DELETED", "AUTHORISED", "PAID", "VOIDED"];
+
+// Every up-front fee invoice and credit note for a market's Xero contacts, all
+// time. Line detail exists in the lake only from 1 Jul 2026; older invoices
+// are kept as headers (amount only) so agreement fees can still be matched.
+async function captureUpfront(db: Db, m: { id: string; name: string }, contacts: string, keyBase: string, keep: Set<string>) {
+  const today = new Date().toISOString().slice(0, 10);
+  const lines = await lakeQuery<Line>(`
+    select "Invoice Number" inv, min(cast(cast("Date" as date) as varchar)) d, "Account Code" account_code, string_agg(distinct "Description", ' | ') descr, any_value("Contact") contact,
+           -sum(try_cast("Net Amount" as double) * coalesce(try_cast("TransactionCurrencyRate" as double), 1)) orig
+    from XeroAccountTransactionsMasterView
+    where XeroOrganisationId = ${YOCHI_IP} and "Contact" in (${contacts}) and "Account Code" in ('49050','21100') and "Invoice Number" is not null
+    group by 1,3`);
+  const firstLine = (await lakeQuery<{ d: string }>(`select cast(min(cast("Date" as date)) as varchar) d from XeroAccountTransactionsMasterView where XeroOrganisationId = ${YOCHI_IP}`))[0]?.d ?? "2026-07-01";
+  const invs = await lakeQuery<Inv>(`
+    select distinct invoicenumber, status, currencycode, try_cast(subtotal as double) sub, try_cast(amountdue as double) due,
+           try_cast(amountpaid as double) paid, try_cast(amountcredited as double) credited,
+           cast(cast(duedate as date) as varchar) dued, cast(cast(date as date) as varchar) d, contact_name, reference
+    from Invoices where XeroOrganisationId = ${YOCHI_IP} and contact_name in (${contacts}) and invoicetypedescribed = 'AccountsReceivable'`);
+  const byNum = new Map(invs.map((i) => [i.invoicenumber, i]));
+  const clean = (x: string | null) => (x ?? "").split(" | ").map((d) => d.replace(/^[^-]+ - /, "")).join(" | ").slice(0, 500);
+  let n = 0;
+  const seen = new Set<string>();
+  for (const l of lines) {
+    if (seen.has(l.inv)) continue;
+    seen.add(l.inv);
+    const h = byNum.get(l.inv);
+    const all = lines.filter((x) => x.inv === l.inv);
+    const kind = l.inv.startsWith("CN") || (!h && num(l.orig) < 0) ? "credit" : all.some((x) => x.account_code === "49050") ? "one_off" : "advance";
+    if (h && [2, 5].includes(Number(h.status))) continue;
+    if (h && num(h.credited) >= 0.99 * num(h.sub) && num(h.paid) === 0 && num(h.sub) > 0) continue; // superseded
+    const amount = all.reduce((s, x) => s + num(x.orig), 0);
+    await db.from("fee_invoices").upsert({
+      invoice_number: l.inv, market_id: m.id, contact: h?.contact_name ?? l.contact, invoice_date: h?.d ?? l.d, due_date: h?.dued ?? null,
+      status: h ? STATUS_NAMES[Number(h.status)] ?? String(h.status) : "CREDIT NOTE", kind,
+      currency: h?.currencycode ?? null, subtotal: h ? num(h.sub) : Math.round(amount * 100) / 100, paid: h ? num(h.paid) : 0, credited: h ? num(h.credited) : 0,
+      outstanding: h ? num(h.due) : 0, account: kind === "advance" ? "Income received in advance" : kind === "credit" ? "Credit note" : "Franchise income",
+      description: clean(l.descr), checked_at: new Date().toISOString(),
+    });
+    n++;
+    if (h && num(h.due) > 0 && h.dued && h.dued < today && Number(h.status) === 3) {
+      const key = `${keyBase}oneoff:${l.inv}`;
+      keep.add(key);
+      await raise(db, key, m.id, `${m.name}: ${l.inv} unpaid past due (${h.currencycode} ${num(h.due).toLocaleString()})`,
+        `Fee invoice ${l.inv} (${clean(l.descr).slice(0, 160)}) was due ${h.dued} and ${h.currencycode} ${num(h.due).toLocaleString()} is still outstanding.`, "high");
+    }
+  }
+  // headers from before line detail: amount only, used to match agreement fees
+  for (const h of invs.filter((i) => i.d < firstLine && ![2, 5].includes(Number(i.status)) && num(i.sub) > 0)) {
+    if (seen.has(h.invoicenumber)) continue;
+    await db.from("fee_invoices").upsert({
+      invoice_number: h.invoicenumber, market_id: m.id, contact: h.contact_name, invoice_date: h.d, due_date: h.dued,
+      status: STATUS_NAMES[Number(h.status)] ?? String(h.status), kind: "header_only", currency: h.currencycode, subtotal: num(h.sub),
+      paid: num(h.paid), credited: num(h.credited), outstanding: num(h.due), account: "Before line detail (amount only)",
+      description: h.reference || null, checked_at: new Date().toISOString(),
+    });
+  }
+  return n;
 }
 
 // Royalty minimums per store: each trading store's agreement year runs from
