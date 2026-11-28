@@ -10,6 +10,7 @@ import { runRecharges } from "@/lib/recharges";
 import { runWht } from "@/lib/wht";
 import { refreshFirms } from "@/lib/firms";
 import { findPartnerContacts } from "@/lib/partnercontacts";
+import { summariseDecisions } from "@/lib/decisioncount";
 import { queueRefreshes } from "@/lib/knowledgegen";
 import { buildPack } from "@/lib/pnl";
 import { generateBriefing, mondayOf } from "@/lib/briefing";
@@ -164,14 +165,22 @@ export async function GET(req: Request) {
     const since = new Date(today.getTime() - 86400_000).toISOString();
     // money to collect (admins only): overdue fee invoices, aged recharges, overdue recharge invoices
     const [{ data: lateFees }, { data: rcs }] = await Promise.all([
-      db.from("fee_invoices").select("invoice_number,market_id,currency,outstanding,due_date").gt("outstanding", 0).lt("due_date", todayIso),
+      db.from("fee_invoices").select("invoice_number,market_id,currency,outstanding,due_date,days_late,interest_accrued").gt("outstanding", 0).gt("days_late", 0),
       db.from("recharge_summary").select("market_id,label,unrecovered,aged_60,overdue_invoices,overdue_amount"),
     ]);
     const moneyRows = [
-      ...(lateFees ?? []).map((f) => `${esc(name(f.market_id))}: fee invoice ${esc(f.invoice_number)} unpaid, ${esc(f.currency ?? "")} ${Math.round(Number(f.outstanding)).toLocaleString("en-AU")} (due ${f.due_date})`),
+      ...(lateFees ?? []).map((f) => `${esc(name(f.market_id))}: ${esc(f.invoice_number)} unpaid, ${esc(f.currency ?? "")} ${Math.round(Number(f.outstanding)).toLocaleString("en-AU")}, ${f.days_late} days late${Number(f.interest_accrued) > 0 ? ` + interest ${Math.round(Number(f.interest_accrued)).toLocaleString("en-AU")}` : ""}`),
       ...(rcs ?? []).filter((r) => Number(r.aged_60) >= 5000).map((r) => `${esc(r.market_id ? name(r.market_id) : "Yochi IP")}: AUD ${Math.round(Number(r.aged_60)).toLocaleString("en-AU")} of costs not recharged after 60 days`),
       ...(rcs ?? []).filter((r) => r.overdue_invoices > 0).map((r) => `${esc(r.market_id ? name(r.market_id) : "Yochi IP")}: ${r.overdue_invoices} recharge invoice${r.overdue_invoices === 1 ? "" : "s"} overdue (${Math.round(Number(r.overdue_amount)).toLocaleString("en-AU")})`),
     ];
+    // waiting for a decision (admins): the count and the critical problems the compliance checks found
+    const dec = await summariseDecisions(db).catch(() => null);
+    const crit = (dec?.urgent ?? []).filter((u) => u.severity === "critical");
+    const hub = process.env.NEXT_PUBLIC_SITE_URL ?? "https://yochi-intl-hub.vercel.app";
+    const decisionBlock = dec && dec.total
+      ? `<p style="font-size:13px;font-weight:600;margin:14px 0 4px">Waiting for your decision: ${dec.total} (<a href="${hub}/decisions">open Decisions</a>)</p>${crit.length
+        ? `<ul style="font-size:12px;margin:0;padding-left:18px">${crit.slice(0, 10).map((u) => `<li><b>${esc(name(u.market_id))}</b>: ${esc(u.title)}${u.act_by ? ` (act by ${u.act_by})` : ""}</li>`).join("")}</ul>` : ""}`
+      : "";
     const moneyBlock = moneyRows.length
       ? `<p style="font-size:13px;font-weight:600;margin:14px 0 4px">Money to collect (${moneyRows.length})</p><ul style="font-size:12px;margin:0;padding-left:18px">${moneyRows.slice(0, 20).map((r) => `<li>${r}</li>`).join("")}</ul>`
       : "";
@@ -202,7 +211,7 @@ export async function GET(req: Request) {
 
       const html = wrap(`Good morning${p.full_name ? `, ${p.full_name.split(" ")[0]}` : ""} — what needs doing`,
         block("Overdue — yours", late, true) + block("Due in the next 7 days — yours", week) + block("New for you since yesterday", fresh) +
-        block("Overdue across your markets (others)", allLate.slice(0, 15), true) + (p.role === "admin" ? moneyBlock : "") + snapshot);
+        block("Overdue across your markets (others)", allLate.slice(0, 15), true) + (p.role === "admin" ? decisionBlock + moneyBlock : "") + snapshot);
       try {
         await sendMail(p.email, `International Hub: ${late.length} overdue, ${week.length} due this week`, html);
         stats.digests++;

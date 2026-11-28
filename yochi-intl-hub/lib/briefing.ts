@@ -2,6 +2,7 @@
 // built every Monday from what changed in the Hub that week. Stored in the
 // Hub (intl.briefings); never emailed.
 import Anthropic from "@anthropic-ai/sdk";
+import { summariseDecisions } from "./decisioncount";
 import type { sbAdmin } from "./supabase/server";
 
 type Db = ReturnType<typeof sbAdmin>;
@@ -25,10 +26,11 @@ export async function generateBriefing(db: Db, weekStart = mondayOf()) {
     db.from("events").select("title,starts_on,market_id").gte("starts_on", today).lte("starts_on", in14).order("starts_on"),
     db.from("fee_checks").select("market_id,period,status,notes,outstanding,currency").in("status", ["missing", "variance", "overdue"]),
     db.from("profiles").select("id,full_name").eq("is_active", true),
-    db.from("fee_invoices").select("invoice_number,market_id,currency,outstanding,due_date,description").gt("outstanding", 0),
+    db.from("fee_invoices").select("invoice_number,market_id,kind,currency,outstanding,due_date,contract_due_date,days_late,interest_accrued,interest_note,description").gt("outstanding", 0),
     db.from("fee_schedule").select("market_id,label,amount,billed,currency,due_rule,status,state").eq("is_current", true).eq("pattern", "one_off").in("status", ["not_found", "part"]),
     db.from("recharge_summary").select("market_id,label,unrecovered,aged_60,overdue_invoices,overdue_amount").gt("unrecovered", 1000),
   ]);
+  const decisions = await summariseDecisions(db);
   const mk = (id: string | null) => markets?.find((m) => m.id === id)?.code ?? "GROUP";
   const who = (id: string | null) => people?.find((p) => p.id === id)?.full_name ?? "unassigned";
   const snapshot = {
@@ -41,8 +43,14 @@ export async function generateBriefing(db: Db, weekStart = mondayOf()) {
     email_updates: (emails ?? []).map((c) => ({ from: c.author_text, on: (c.actions as unknown as { title: string })?.title, text: c.body.slice(0, 400) })),
     dates_next_14_days: (events ?? []).map((e) => `${e.starts_on} [${mk(e.market_id)}] ${e.title}`),
     fee_problems: (fees ?? []).map((f) => ({ ...f, market_id: mk(f.market_id) })),
+    compliance: {
+      deadlines_verified_against_official_rules: `${decisions.obligations.verified} of ${decisions.obligations.total}`,
+      urgent_problems_found_by_the_checks: decisions.urgent.map((u) => ({ ...u, market_id: mk(u.market_id) })),
+      hub_dates_found_wrong_not_yet_corrected: decisions.wrong_dates.map((w) => ({ ...w, market_id: mk(w.market_id) })),
+      decisions_waiting: decisions.groups,
+    },
     money_to_collect: {
-      unpaid_fee_invoices: (unpaidFees ?? []).map((f) => ({ ...f, market_id: mk(f.market_id), overdue: !!f.due_date && f.due_date < today })),
+      unpaid_fee_and_royalty_invoices: (unpaidFees ?? []).map((f) => ({ ...f, market_id: mk(f.market_id), overdue: (f.days_late ?? 0) > 0 || (!!f.due_date && f.due_date < today) })),
       agreement_fees_not_billed: (unbilled ?? []).filter((f) => !f.state).map((f) => ({ ...f, market_id: mk(f.market_id) })),
       costs_not_recharged_aud: (recharges ?? []).map((r) => ({ ...r, market_id: r.market_id ? mk(r.market_id) : "Yochi IP" })),
     },
@@ -61,7 +69,8 @@ export async function generateBriefing(db: Db, weekStart = mondayOf()) {
       content: `Write the update for the week of ${weekStart} from this Hub snapshot:\n${JSON.stringify(snapshot).slice(0, 150000)}\n\nMarkdown, exactly these sections:
 ## The week in brief (3-5 bullets: the most important moves)
 ## Market by market (one line per market with anything happening: stage, what moved, what's next; skip markets with nothing new)
-## Money to collect (2-4 bullets from money_to_collect: overdue fee invoices, agreement fees not billed, costs not recharged; amounts with currency; skip if empty)
+## Money to collect (2-4 bullets from money_to_collect: overdue fee and royalty invoices with days late and any interest accrued under the agreement, agreement fees not billed, costs not recharged; amounts with currency; skip if empty)
+## Compliance (from the compliance checks: how many deadlines are verified; the critical and high urgent problems, each with market, what and act-by date; any Hub dates found wrong; how many decisions are waiting. Skip what is empty)
 ## Needs a decision or attention (numbered; overdue items, high issues, fee problems, anything asked by Janine)
 ## Coming up (next 14 days)
 Do not invent anything not in the snapshot.`,
