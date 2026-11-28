@@ -152,7 +152,7 @@ export default function RegistersPage() {
           <h1 className="text-2xl font-bold">Registers</h1>
           <p className="max-w-3xl text-sm text-gray-500">Every tracker in the Hub in one place, and the compliance register: each tax and statutory filing, its status, and a copy of what was filed.</p>
         </div>
-        <PrintButton />
+        <div className="flex gap-2"><a href="/api/registers/export" className="btn-ghost no-print">Download for advisers (Excel)</a><PrintButton /></div>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
