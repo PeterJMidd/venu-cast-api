@@ -8,6 +8,7 @@ import { sb } from "@/lib/supabase/client";
 import { must, useInvalidate, useMarkets, useMe } from "@/lib/hooks";
 import { Empty, Section } from "@/components/ui";
 import PrintButton from "@/components/PrintButton";
+import FeeVerification from "@/components/FeeVerification";
 
 type Check = {
   id: string; market_id: string; period: string; fee_type: string; currency: string | null; partner_sales: number | null;
@@ -156,6 +157,10 @@ export default function FeesPage() {
           Singapore and UK sales come from their own Xero; Texas from Toast. South East Asia, Florida and Hong Kong have no sales feed yet, so only the invoice maths and payment are checked.
           A 10% credit on Singapore invoices is the withholding tax; make sure each WHT certificate is on file.
         </p>
+      </Section>
+
+      <Section title="Fee terms vs the signed agreements">
+        <FeeVerification />
       </Section>
 
       <Section title="Royalties by store">
