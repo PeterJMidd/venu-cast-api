@@ -1,0 +1,17 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body { @apply bg-gray-50 text-gray-900 antialiased; }
+.card { @apply rounded-xl border border-gray-200 bg-white shadow-sm; }
+.btn { @apply inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm font-semibold disabled:opacity-50; }
+.btn-primary { @apply btn bg-brand-600 text-white hover:bg-brand-700; }
+.btn-ghost { @apply btn border border-gray-300 bg-white text-gray-700 hover:bg-gray-50; }
+.input { @apply w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none; }
+.label { @apply mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500; }
+.prose-hub h2 { @apply mt-4 mb-2 text-base font-bold; }
+.prose-hub h3 { @apply mt-3 mb-1 text-sm font-bold; }
+.prose-hub p { @apply mb-2 text-sm leading-relaxed; }
+.prose-hub ul { @apply mb-2 list-disc pl-5 text-sm; }
+.prose-hub table { @apply my-2 w-full text-sm; }
+.prose-hub th, .prose-hub td { @apply border border-gray-200 px-2 py-1 text-left; }

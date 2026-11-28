@@ -1,0 +1,137 @@
+"use client";
+
+// Admin-only: actions the morning email scan proposes. Nothing reaches
+// anyone until it is approved here.
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { sb } from "@/lib/supabase/client";
+import { must, useInvalidate, useMarkets, useMe, useProfiles } from "@/lib/hooks";
+import { STREAMS, fmtDate } from "@/lib/format";
+import { Empty, Section } from "@/components/ui";
+
+type Proposal = {
+  id: string; title: string; description: string | null; market_id: string | null; stream: string | null;
+  suggested_assignee_id: string | null; suggested_due: string | null; priority: string; reason: string | null; status: string;
+  email_items: { subject: string | null; from_name: string | null; from_address: string | null; received_at: string | null; web_link: string | null; summary: string | null } | null;
+};
+
+export default function InboxPage() {
+  const { data: me } = useMe();
+  const { data: proposals = [], isLoading } = useQuery({
+    queryKey: ["proposals"],
+    enabled: me?.role === "admin",
+    queryFn: async () => (await must(sb().from("proposals")
+      .select("*, email_items(subject,from_name,from_address,received_at,web_link,summary)")
+      .eq("status", "pending").order("created_at", { ascending: false }).limit(200))) as Proposal[],
+  });
+  if (me && me.role !== "admin") return <Empty>Only admins can see the email inbox.</Empty>;
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Email inbox</h1>
+          <p className="text-sm text-gray-500">
+            New international work found in peterm@ and finance@ email, checked every 5 minutes. Emails about an existing action are posted
+            straight onto it as an update; new work waits here for you to approve, adjust or dismiss.
+          </p>
+        </div>
+        <ScanNow />
+      </div>
+      <Section title={isLoading ? "Loading…" : `${proposals.length} waiting`}>
+        {proposals.length === 0 ? <Empty>Nothing waiting. The scan runs every morning.</Empty> : (
+          <div className="space-y-3">{proposals.map((p) => <ProposalCard key={p.id} p={p} />)}</div>
+        )}
+      </Section>
+    </div>
+  );
+}
+
+function ScanNow() {
+  const invalidate = useInvalidate();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const { data: last } = useQuery({
+    queryKey: ["sync_log", "email"],
+    queryFn: async () => (await must(sb().from("sync_log").select("started_at,ok,stats,error").like("job", "email%")
+      .order("started_at", { ascending: false }).limit(1))) as { started_at: string; ok: boolean; stats: Record<string, number> | null; error: string | null }[],
+  });
+  async function go() {
+    setBusy(true);
+    setMsg(null);
+    const r = await fetch("/api/admin/scan-email", { method: "POST" });
+    const j = await r.json().catch(() => ({}));
+    setBusy(false);
+    const s = j.stats;
+    setMsg(r.ok ? (s?.files ? `${s.files} new: ${s.updates} updates, ${s.suggestions} suggestions, ${s.ignored + s.skipped} not international` : "No new emails.") : j.error ?? `Error ${r.status}`);
+    invalidate("proposals", "sync_log", "actions", "comments");
+  }
+  const l = last?.[0];
+  return (
+    <div className="text-right">
+      <button onClick={go} disabled={busy} className="btn-ghost">{busy ? "Checking…" : "Check email now"}</button>
+      <div className="mt-1 text-[11px] text-gray-500">
+        {msg ?? (l ? `Last emails processed ${new Date(l.started_at).toLocaleString("en-AU", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}${l.ok ? "" : " (with errors)"}` : "No emails received yet: is the Power Automate flow on?")}
+      </div>
+    </div>
+  );
+}
+
+function ProposalCard({ p }: { p: Proposal }) {
+  const { data: markets = [] } = useMarkets();
+  const { data: people = [] } = useProfiles();
+  const { data: me } = useMe();
+  const invalidate = useInvalidate();
+  const [f, setF] = useState(p);
+  const [busy, setBusy] = useState(false);
+
+  async function decide(approve: boolean) {
+    setBusy(true);
+    try {
+      let action_id: string | null = null;
+      if (approve) {
+        const a = await must(sb().from("actions").insert({
+          title: f.title, description: [f.description, f.email_items?.summary && `From email: ${f.email_items.summary}`].filter(Boolean).join("\n\n"),
+          market_id: f.market_id, stream: f.stream, assignee_id: f.suggested_assignee_id, due_date: f.suggested_due,
+          priority: f.priority, source: "email", source_ref: f.email_items?.web_link ?? null,
+          requested_by: f.email_items?.from_name ?? null,
+        }).select("id").single()) as { id: string };
+        action_id = a.id;
+      }
+      await must(sb().from("proposals").update({
+        status: approve ? "approved" : "dismissed", action_id, decided_by: me?.id, decided_at: new Date().toISOString(),
+      }).eq("id", p.id));
+      await invalidate("proposals", "actions");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="rounded-lg border border-gray-200 p-3">
+      {p.email_items && (
+        <div className="mb-2 text-[11px] text-gray-500">
+          {p.email_items.from_name ?? p.email_items.from_address} · {fmtDate(p.email_items.received_at?.slice(0, 10))} ·{" "}
+          {p.email_items.web_link ? <a href={p.email_items.web_link} target="_blank" rel="noreferrer" className="underline">{p.email_items.subject}</a> : p.email_items.subject}
+        </div>
+      )}
+      <input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} className="input mb-2 font-semibold" />
+      {f.reason && <p className="mb-2 text-xs text-gray-600">Why: {f.reason}</p>}
+      <div className="grid gap-2 md:grid-cols-5">
+        <select value={f.market_id ?? ""} onChange={(e) => setF({ ...f, market_id: e.target.value || null })} className="input">
+          <option value="">Group-wide</option>{markets.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select>
+        <select value={f.stream ?? ""} onChange={(e) => setF({ ...f, stream: e.target.value || null })} className="input">
+          <option value="">General</option>{STREAMS.map((s) => <option key={s.code} value={s.code}>{s.label}</option>)}
+        </select>
+        <select value={f.suggested_assignee_id ?? ""} onChange={(e) => setF({ ...f, suggested_assignee_id: e.target.value || null })} className="input">
+          <option value="">Unassigned</option>{people.map((x) => <option key={x.id} value={x.id}>{x.full_name ?? x.email}</option>)}
+        </select>
+        <input type="date" value={f.suggested_due ?? ""} onChange={(e) => setF({ ...f, suggested_due: e.target.value || null })} className="input" />
+        <div className="flex gap-2">
+          <button disabled={busy} onClick={() => decide(true)} className="btn-primary flex-1 justify-center">Approve</button>
+          <button disabled={busy} onClick={() => decide(false)} className="btn-ghost">Dismiss</button>
+        </div>
+      </div>
+    </div>
+  );
+}

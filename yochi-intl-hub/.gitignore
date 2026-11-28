@@ -1,0 +1,11 @@
+node_modules/
+.next/
+.env*.local
+.vercel
+*.tsbuildinfo
+next-env.d.ts
+
+.vercel
+.env*
+scripts/dash-sample.json
+!.env.example

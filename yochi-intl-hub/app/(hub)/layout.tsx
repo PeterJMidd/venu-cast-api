@@ -1,0 +1,69 @@
+"use client";
+
+import { Suspense, useState } from "react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { sb } from "@/lib/supabase/client";
+import { useMe } from "@/lib/hooks";
+import ActionDrawer from "@/components/ActionDrawer";
+
+const NAV = [
+  { href: "/", label: "Overview" },
+  { href: "/briefing", label: "Briefing" },
+  { href: "/actions", label: "Action log" },
+  { href: "/issues", label: "Issues" },
+  { href: "/calendar", label: "Calendar" },
+  { href: "/fees", label: "Fees" },
+  { href: "/pnl", label: "P&L meetings" },
+  { href: "/documents", label: "Documents" },
+  { href: "/contacts", label: "Contacts" },
+  { href: "/knowledge", label: "Knowledge" },
+  { href: "/ask", label: "Ask the Hub" },
+];
+const ADMIN_NAV = [
+  { href: "/inbox", label: "Email inbox" },
+  { href: "/admin", label: "Admin" },
+];
+
+export default function HubLayout({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { data: me } = useMe();
+  const [open, setOpen] = useState(false);
+  const nav = me?.role === "admin" ? [...NAV, ...ADMIN_NAV] : NAV;
+  const active = (href: string) => (href === "/" ? pathname === "/" || pathname.startsWith("/markets") : pathname.startsWith(href));
+
+  return (
+    <div className="min-h-screen">
+      <header className="sticky top-0 z-30 border-b border-gray-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center gap-4 px-4 py-2.5">
+          <button className="md:hidden" onClick={() => setOpen(!open)} aria-label="Menu">☰</button>
+          <Link href="/" className="whitespace-nowrap font-bold text-brand-700">Yo-Chi International</Link>
+          <nav className="hidden flex-1 gap-1 overflow-x-auto md:flex">
+            {nav.map((n) => (
+              <Link key={n.href} href={n.href}
+                className={`whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm ${active(n.href) ? "bg-brand-50 font-semibold text-brand-700" : "text-gray-600 hover:bg-gray-100"}`}>
+                {n.label}
+              </Link>
+            ))}
+          </nav>
+          <div className="ml-auto flex items-center gap-3 text-xs text-gray-500">
+            <span className="hidden sm:inline">{me?.full_name ?? me?.email}</span>
+            <button onClick={async () => { await sb().auth.signOut(); router.replace("/login"); }}
+              className="rounded border border-gray-300 px-2 py-1 hover:bg-gray-50">Sign out</button>
+          </div>
+        </div>
+        {open && (
+          <nav className="flex flex-col border-t border-gray-100 px-4 py-2 md:hidden">
+            {nav.map((n) => (
+              <Link key={n.href} href={n.href} onClick={() => setOpen(false)}
+                className={`rounded px-2 py-2 text-sm ${active(n.href) ? "font-semibold text-brand-700" : "text-gray-700"}`}>{n.label}</Link>
+            ))}
+          </nav>
+        )}
+      </header>
+      <main className="mx-auto max-w-7xl px-4 py-6"><Suspense>{children}</Suspense></main>
+      <Suspense><ActionDrawer /></Suspense>
+    </div>
+  );
+}
