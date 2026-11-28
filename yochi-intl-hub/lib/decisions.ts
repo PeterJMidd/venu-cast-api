@@ -1,0 +1,90 @@
+"use client";
+
+// Every decision waiting on a person, from every check in the Hub, in one list:
+// compliance findings and urgent problems, fee findings, late-payment terms,
+// suggested filing copies and WHT certificates, email proposals, suggested
+// markets and contacts. Sorted by urgency.
+import { useQuery } from "@tanstack/react-query";
+import { sb } from "@/lib/supabase/client";
+import { must } from "@/lib/hooks";
+
+export type Decision = {
+  key: string; type: string; group: string; title: string; detail: string | null; market_id: string | null;
+  due: string | null; rank: number;   // lower = more urgent
+  href: string; inline?: { api: string; run_id: string; finding_id: string; accept: string; keep: string };
+};
+
+type Finding = { id: string; kind: string; title: string; decision: string | null; hub: { next_due?: string | null } | null;
+  official: { next_due?: string | null; note?: string | null; severity?: string; tracked?: string | null; frequency?: string | null } };
+type FeeFinding = { id: string; fee_type: string; kind: string; decision: string | null; clause: string | null; quote: string | null };
+
+const latestPer = <T extends { market_id: string | null; created_at: string }>(rows: T[]) => {
+  const seen = new Set<string>();
+  return rows.sort((a, b) => b.created_at.localeCompare(a.created_at)).filter((r) => { const k = r.market_id ?? "GRP"; if (seen.has(k)) return false; seen.add(k); return true; });
+};
+const SEV: Record<string, number> = { critical: 0, high: 10, medium: 30 };
+
+export function useDecisions(enabled = true) {
+  return useQuery({
+    queryKey: ["decisions"],
+    enabled,
+    queryFn: async (): Promise<Decision[]> => {
+      const s = sb();
+      const [ov, fv, lt, ev, wht, props, mk, ct] = await Promise.all([
+        must(s.from("obligation_verifications").select("id,market_id,created_at,status,findings").eq("status", "done")),
+        must(s.from("fee_verifications").select("id,market_id,created_at,status,findings,document_title").eq("status", "done")),
+        must(s.from("late_payment_terms").select("market_id,rate_basis,rate_pct,clause_ref").eq("status", "proposed")),
+        must(s.from("events").select("id,market_id,title,starts_on,suggestion").not("suggestion", "is", null).is("document_id", null).limit(200)),
+        must(s.from("wht_items").select("org,credit_note,market_id,suggestion,certificate_status").not("suggestion", "is", null).neq("certificate_status", "received").limit(200)),
+        must(s.from("proposals").select("id,market_id,title,reason,suggested_due,priority").eq("status", "pending").limit(300)),
+        must(s.from("markets").select("id,name").eq("confirmed", false)),
+        must(s.from("contacts").select("id,full_name,organisation").eq("approved", false).limit(200)),
+      ]);
+      const out: Decision[] = [];
+      for (const r of latestPer(ov as { id: string; market_id: string | null; created_at: string; findings: Finding[] }[])) {
+        for (const f of r.findings ?? []) {
+          if (f.decision || ["match", "internal"].includes(f.kind)) continue;
+          const o = f.official ?? {};
+          if (f.kind === "urgent") {
+            if (o.tracked) continue;
+            out.push({ key: `ov:${f.id}`, type: "urgent", group: "Urgent problems", title: f.title, detail: o.note ?? null, market_id: r.market_id, due: o.next_due ?? null,
+              rank: SEV[o.severity ?? "high"] ?? 10, href: "/registers#verify", inline: { api: "/api/admin/compliance-verify/decide", run_id: r.id, finding_id: f.id, accept: "Raise as an issue", keep: "Dismiss" } });
+          } else {
+            const label = { difference: "Wrong date", new: "Missing obligation", not_applicable: "Doesn't apply", uncertain: "Could not confirm" }[f.kind] ?? f.kind;
+            const canAccept = f.kind === "not_applicable" || (f.kind !== "uncertain" && !!o.next_due && !!o.frequency);
+            out.push({ key: `ov:${f.id}`, type: f.kind, group: "Compliance dates", title: `${label}: ${f.title}`,
+              detail: f.kind === "difference" ? `Hub ${f.hub?.next_due ?? "—"} → verified ${o.next_due ?? "—"}. ${o.note ?? ""}` : o.note ?? null,
+              market_id: r.market_id, due: o.next_due ?? f.hub?.next_due ?? null, rank: f.kind === "difference" ? 20 : f.kind === "not_applicable" ? 40 : f.kind === "new" ? 50 : 60,
+              href: "/registers#verify", ...(canAccept ? { inline: { api: "/api/admin/compliance-verify/decide", run_id: r.id, finding_id: f.id,
+                accept: { difference: "Use verified date", new: "Add it", not_applicable: "Retire it" }[f.kind] ?? "Accept", keep: "Keep the Hub's" } } : {}) });
+          }
+        }
+      }
+      for (const r of latestPer(fv as { id: string; market_id: string; created_at: string; findings: FeeFinding[]; document_title: string | null }[])) {
+        for (const f of r.findings ?? []) {
+          if (f.decision || f.kind === "match") continue;
+          out.push({ key: `fv:${f.id}`, type: "fee", group: "Fee terms vs agreements", title: `${{ difference: "Fee differs from the agreement", new: "Fee in agreement, not in Hub", missing: "Fee in Hub, not found in agreement" }[f.kind] ?? f.kind}: ${f.fee_type.replace("_", " ")}`,
+            detail: [f.clause, f.quote?.slice(0, 200), r.document_title && `(${r.document_title})`].filter(Boolean).join(" · ") || null, market_id: r.market_id, due: null, rank: 45, href: "/fees",
+            ...(f.kind !== "missing" ? { inline: { api: "/api/admin/fee-verify/decide", run_id: r.id, finding_id: f.id, accept: "Use the agreement's", keep: "Keep the Hub's" } } : {}) });
+        }
+      }
+      for (const t of lt as { market_id: string; rate_basis: string | null; rate_pct: number | null; clause_ref: string | null }[])
+        out.push({ key: `lt:${t.market_id}`, type: "terms", group: "Late-payment terms", title: "Confirm the late-payment interest terms", detail: [t.rate_pct ? `${t.rate_pct}% a year` : t.rate_basis, t.clause_ref].filter(Boolean).join(" · "),
+          market_id: t.market_id, due: null, rank: 35, href: "/fees" });
+      for (const e of ev as { id: string; market_id: string | null; title: string; starts_on: string; suggestion: { title?: string; confidence?: string } }[])
+        out.push({ key: `ev:${e.id}`, type: "copy", group: "Filing copies found", title: `Copy found for: ${e.title} (${e.starts_on})`, detail: `${e.suggestion.title ?? ""} (${e.suggestion.confidence ?? "?"} confidence)`,
+          market_id: e.market_id, due: null, rank: 70, href: "/registers#filings" });
+      for (const w of wht as { org: number; credit_note: string; market_id: string | null; suggestion: { title?: string; confidence?: string } }[])
+        out.push({ key: `wht:${w.org}:${w.credit_note}`, type: "wht", group: "WHT certificates found", title: `Possible WHT certificate: ${w.suggestion.title ?? ""}`, detail: `${w.suggestion.confidence ?? "?"} confidence`,
+          market_id: w.market_id, due: null, rank: 65, href: "/fees" });
+      for (const p of props as { id: string; market_id: string | null; title: string; reason: string | null; suggested_due: string | null; priority: string }[])
+        out.push({ key: `pr:${p.id}`, type: "proposal", group: "Tasks proposed from email", title: p.title, detail: p.reason, market_id: p.market_id, due: p.suggested_due,
+          rank: p.priority === "high" || p.priority === "urgent" ? 25 : 55, href: "/inbox" });
+      for (const m of mk as { id: string; name: string }[])
+        out.push({ key: `mk:${m.id}`, type: "market", group: "Suggested markets", title: `New market mentioned in email: ${m.name}`, detail: null, market_id: null, due: null, rank: 80, href: "/admin" });
+      for (const c of ct as { id: string; full_name: string; organisation: string | null }[])
+        out.push({ key: `ct:${c.id}`, type: "contact", group: "Suggested contacts", title: `${c.full_name}${c.organisation ? `, ${c.organisation}` : ""}`, detail: "From an email signature", market_id: null, due: null, rank: 90, href: "/contacts" });
+      return out.sort((a, b) => a.rank - b.rank || (a.due ?? "9999").localeCompare(b.due ?? "9999"));
+    },
+  });
+}

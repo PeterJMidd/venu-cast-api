@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { sb } from "@/lib/supabase/client";
 import { useMe } from "@/lib/hooks";
 import ActionDrawer from "@/components/ActionDrawer";
+import { useDecisions } from "@/lib/decisions";
 
 const NAV = [
   { href: "/me", label: "My work" },
@@ -26,6 +27,7 @@ const NAV = [
   { href: "/ask", label: "Ask the Hub" },
 ];
 const ADMIN_NAV = [
+  { href: "/decisions", label: "Decisions" },
   { href: "/inbox", label: "Email inbox" },
   { href: "/admin", label: "Admin" },
 ];
@@ -36,6 +38,9 @@ export default function HubLayout({ children }: { children: React.ReactNode }) {
   const { data: me } = useMe();
   const [open, setOpen] = useState(false);
   const nav = me?.role === "admin" ? [...NAV, ...ADMIN_NAV] : NAV;
+  const { data: decisions = [] } = useDecisions(me?.role === "admin");
+  const badge = (href: string) => href === "/decisions" && decisions.length > 0
+    ? <span className="ml-1 rounded-full bg-red-600 px-1.5 text-[10px] font-semibold text-white">{decisions.length}</span> : null;
   const active = (href: string) => (href === "/" ? pathname === "/" || pathname.startsWith("/markets") : pathname.startsWith(href));
 
   return (
@@ -48,7 +53,7 @@ export default function HubLayout({ children }: { children: React.ReactNode }) {
             {nav.map((n) => (
               <Link key={n.href} href={n.href}
                 className={`whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm ${active(n.href) ? "bg-brand-50 font-semibold text-brand-700" : "text-gray-600 hover:bg-gray-100"}`}>
-                {n.label}
+                {n.label}{badge(n.href)}
               </Link>
             ))}
           </nav>
@@ -65,7 +70,7 @@ export default function HubLayout({ children }: { children: React.ReactNode }) {
           <nav className="flex flex-col border-t border-gray-100 px-4 py-2 md:hidden">
             {nav.map((n) => (
               <Link key={n.href} href={n.href} onClick={() => setOpen(false)}
-                className={`rounded px-2 py-2 text-sm ${active(n.href) ? "font-semibold text-brand-700" : "text-gray-700"}`}>{n.label}</Link>
+                className={`rounded px-2 py-2 text-sm ${active(n.href) ? "font-semibold text-brand-700" : "text-gray-700"}`}>{n.label}{badge(n.href)}</Link>
             ))}
           </nav>
         )}

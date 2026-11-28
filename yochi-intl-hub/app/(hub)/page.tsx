@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { addDays, formatISO } from "date-fns";
-import { useActions, useChecklist, useEvents, useIssues, useMarkets, useProfiles } from "@/lib/hooks";
+import { useActions, useChecklist, useEvents, useIssues, useMarkets, useMe, useProfiles } from "@/lib/hooks";
 import { STAGES, dueState, fmtDate, isOpen } from "@/lib/format";
 import ActionList from "@/components/ActionList";
 import NewActionModal from "@/components/NewActionModal";
 import Dashboard from "@/components/Dashboard";
 import MoneyOwed from "@/components/MoneyOwed";
+import { useDecisions } from "@/lib/decisions";
 import { Empty, Kpi, Progress, Rag, Section } from "@/components/ui";
 
 const BOARD = ["pipeline", "negotiating", "due_diligence", "signed", "setting_up", "trading"] as const;
@@ -22,6 +23,8 @@ export default function Overview() {
   const todayIso = formatISO(new Date(), { representation: "date" });
   const { data: events = [] } = useEvents(todayIso, formatISO(addDays(new Date(), 30), { representation: "date" }));
   const [showNew, setShowNew] = useState(false);
+  const { data: me } = useMe();
+  const { data: decisions = [] } = useDecisions(me?.role === "admin");
 
   const overdue = actions.filter((a) => dueState(a) === "overdue");
   const soon = actions.filter((a) => dueState(a) === "soon");
@@ -73,6 +76,14 @@ export default function Overview() {
         <Kpi label="High issues" value={bigIssues.length} tone={bigIssues.length ? "red" : "green"} href="/issues" />
         <Kpi label="Open actions" value={actions.length} href="/actions" />
       </div>
+
+      {me?.role === "admin" && decisions.length > 0 && (
+        <Link href="/decisions" className="card flex flex-wrap items-center gap-3 border-red-200 bg-red-50/50 p-3 text-sm hover:border-red-300">
+          <span className="text-lg font-bold text-red-700">{decisions.length}</span>
+          <span>decisions waiting{decisions.filter((d) => d.type === "urgent").length > 0 && <>, including <b>{decisions.filter((d) => d.type === "urgent").length} urgent problems</b></>}: {[...new Set(decisions.map((d) => d.group))].slice(0, 4).join(", ")}.</span>
+          <span className="ml-auto font-semibold text-brand-700 underline">Work through them</span>
+        </Link>
+      )}
 
       {suggested.length > 0 && (
         <div className="card border-amber-300 bg-amber-50 p-3 text-sm">
