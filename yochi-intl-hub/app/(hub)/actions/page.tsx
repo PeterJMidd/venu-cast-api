@@ -6,6 +6,7 @@ import { useActions, useMarkets, useMe, useProfiles } from "@/lib/hooks";
 import { STREAMS, dueState, isOpen } from "@/lib/format";
 import ActionList from "@/components/ActionList";
 import NewActionModal from "@/components/NewActionModal";
+import BulkRun from "@/components/BulkRun";
 import { Section } from "@/components/ui";
 
 export default function ActionsPage() {
@@ -45,7 +46,10 @@ export default function ActionsPage() {
           <h1 className="text-2xl font-bold">Action log</h1>
           <p className="text-sm text-gray-500">Every action across every market, including the international tasks synced with Asana.</p>
         </div>
-        {(me?.role === "admin" || me?.role === "member") && <button onClick={() => setShowNew(true)} className="btn-primary">+ New action</button>}
+        <div className="flex items-start gap-3">
+          {me?.role === "admin" && <BulkRun actionIds={list.filter(isOpen).map((a) => a.id)} />}
+          {(me?.role === "admin" || me?.role === "member") && <button onClick={() => setShowNew(true)} className="btn-primary">+ New action</button>}
+        </div>
       </div>
       <div className="card grid gap-2 p-3 md:grid-cols-7">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search…" className="input md:col-span-2" />

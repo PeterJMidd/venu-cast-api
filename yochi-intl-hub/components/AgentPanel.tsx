@@ -112,6 +112,7 @@ function RunCard({ r }: { r: Run }) {
         <span className="font-semibold">{LABEL[r.mode] ?? r.mode}</span>
         <span className="text-gray-400">{new Date(r.created_at).toLocaleString("en-AU", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span>
         {r.status === "running" && <span className="text-brand-600">working…</span>}
+        {r.status === "queued" && <span className="text-gray-500">queued (bulk run)</span>}
         {r.status === "failed" && <span className="text-red-600">failed</span>}
         {r.steps?.length > 0 && <span className="text-gray-400">· {r.steps.length} lookups</span>}
         <span className="ml-auto text-gray-400">{open ? "▾" : "▸"}</span>
