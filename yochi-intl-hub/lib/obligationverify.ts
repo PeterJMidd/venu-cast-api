@@ -52,9 +52,9 @@ const nz = (v: string | undefined | null) => (v && v.trim() && v !== "unknown" ?
 
 export type ObFinding = {
   id: string; obligation_id: string | null; title: string;
-  kind: "match" | "difference" | "not_applicable" | "uncertain" | "internal" | "new";
+  kind: "match" | "difference" | "not_applicable" | "uncertain" | "internal" | "new" | "urgent";
   hub: { frequency: string; next_due: string | null; first_due: string } | null;
-  official: { frequency: Freq | null; next_due: string | null; due_rule: string | null; authority: string | null; entity: string | null; stream: string | null; owed_by?: "us" | "partner";
+  official: { frequency: Freq | null; next_due: string | null; due_rule: string | null; authority: string | null; entity: string | null; stream: string | null; owed_by?: "us" | "partner"; severity?: "critical" | "high" | "medium"; tracked?: string | null;
     entity_facts: string | null; source_url: string | null; quote: string | null; confidence: string | null; note: string | null };
   decision: string | null;
 };
@@ -89,6 +89,46 @@ export function schedule(first: string, freq: string, from: string, to: string) 
     if (d >= from) out.push(d);
   }
   return out;
+}
+
+const Urgent = z.object({
+  urgent: z.array(z.object({
+    title: z.string().describe("short, specific: what is wrong and the amount/document, e.g. 'UK October royalty INV-0059 (GBP 29,638.97) overdue since 14 Nov'"),
+    detail: z.string().describe("what the research found, the evidence, and the next step"),
+    severity: z.enum(["critical", "high", "medium"]).describe("critical = penalty/legal exposure or money overdue now; high = due within weeks; medium = needs checking"),
+    stream: z.enum(["setup", "agreements", "tax", "accounting", "statutory", "commercial"]),
+    due: S("date it must be dealt with, YYYY-MM-DD"),
+    tracked: S("the exact title of the open issue below that already covers it"),
+  })),
+});
+
+// Problems the research found that are not deadlines (overdue money, unpaid tax,
+// filings that may be missed): proposed as Issues, checked against the open issues log.
+export async function extractUrgent(db: Db, runId: string) {
+  const { data: run } = await db.from("obligation_verifications").select("id,market_id,research,notes,findings").eq("id", runId).single();
+  const text = String(run?.research || run?.notes || "");
+  if (!run || text.length < 100) return 0;
+  let q = db.from("issues").select("title").neq("status", "resolved");
+  q = run.market_id ? q.eq("market_id", run.market_id) : q.is("market_id", null);
+  const { data: open } = await q.limit(100);
+  const res = await new Anthropic().beta.messages.parse({
+    model: "claude-opus-5-5", max_tokens: 8000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+    output_config: { effort: "low", format: betaZodOutputFormat(Urgent) },
+    messages: [{ role: "user", content: `From this compliance research, list every URGENT problem that needs someone to act and is not simply a calendar date: money overdue to us or by us, tax not withheld or not paid, filings that may already be late, registrations missing, elections with a cut-off, conflicting records that change a deadline. One item per problem; merge duplicates. Skip routine future deadlines, and skip notes about the Hub's own records (wrong or missing Hub dates and obligations are handled separately). Facts only from the text.
+
+OPEN ISSUES ALREADY IN THE LOG (set "tracked" when one already covers the problem):
+${(open ?? []).map((i) => `- ${i.title}`).join("\n") || "(none)"}
+
+RESEARCH:
+${text.slice(0, 120000)}` }],
+  });
+  const items = res.parsed_output?.urgent ?? [];
+  const findings = ((run.findings ?? []) as ObFinding[]).filter((f) => f.kind !== "urgent" || f.decision);
+  for (const u of items) findings.push({ id: crypto.randomUUID(), obligation_id: null, title: u.title, kind: "urgent", hub: null, decision: null,
+    official: { frequency: null, next_due: isDate(u.due) ? u.due : null, due_rule: null, authority: null, entity: null, stream: u.stream, severity: u.severity,
+      tracked: nz(u.tracked), entity_facts: null, source_url: null, quote: null, confidence: null, note: u.detail } });
+  await db.from("obligation_verifications").update({ findings }).eq("id", runId);
+  return items.length;
 }
 
 export async function verifyObligations(db: Db, runId: string, opts: { reuseNotes?: boolean } = {}) {
@@ -169,6 +209,7 @@ SOURCES: ${JSON.stringify(sources.filter((s) => s.url).slice(0, 40))}` }],
           entity_facts: null, source_url: nz(n.source_url), quote: nz(n.quote), confidence: null, note: nz(n.note) } });
     }
     await db.from("obligation_verifications").update({ status: "done", error: null, findings, notes: nz(x.notes), finished_at: new Date().toISOString() }).eq("id", runId);
+    await extractUrgent(db, runId).catch((e) => console.error("[obverify] urgent extraction", e instanceof Error ? e.message : e));
   } catch (e) {
     const msg = e instanceof Anthropic.APIError ? `AI service error ${e.status}: ${e.message}` : e instanceof Error ? e.message : String(e);
     await db.from("obligation_verifications").update({ status: "failed", error: msg.slice(0, 500), finished_at: new Date().toISOString() }).eq("id", runId);
@@ -250,6 +291,16 @@ export async function decideObligation(db: Db, runId: string, findingId: string,
         title: f.title, frequency: o.frequency, first_due: o.next_due, authority: o.authority, entity: o.entity, owed_by: o.owed_by ?? "us", ...evidence }).select("id").single();
       if (ins) { await db.rpc("generate_events", { p_months: 15 }); f.obligation_id = ins.id; }
       result = "added";
+    } else if (f.kind === "urgent") {
+      const ref = `ov:${runId}:${f.id}`;
+      await db.from("issues").upsert({ source_ref: ref, market_id: run.market_id, stream: o.stream ?? "statutory", title: f.title.slice(0, 300),
+        description: `${o.note ?? ""}${o.next_due ? `
+
+Act by: ${o.next_due}` : ""}
+
+Found by the compliance check on ${new Date(run.created_at).toLocaleDateString("en-AU", { timeZone: "Australia/Melbourne", day: "numeric", month: "short", year: "numeric" })}.`,
+        severity: o.severity ?? "high", raised_by: `Compliance check (accepted by ${who})` }, { onConflict: "source_ref" });
+      result = "raised as an issue";
     } else throw new Error("This finding has no confirmed date to apply - keep the Hub's, or check it with the adviser");
   } else {
     if (f.kind === "match" && f.obligation_id) await db.from("obligations").update(evidence).eq("id", f.obligation_id);
