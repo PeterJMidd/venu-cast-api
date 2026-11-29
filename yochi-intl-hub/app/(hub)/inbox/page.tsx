@@ -14,6 +14,16 @@ type Proposal = {
   suggested_assignee_id: string | null; suggested_due: string | null; priority: string; reason: string | null; status: string;
   email_items: { subject: string | null; from_name: string | null; from_address: string | null; received_at: string | null; web_link: string | null; summary: string | null } | null;
 };
+type Merged = { id: string; title: string; merged_into: string | null; action_id: string | null; merge_reason: string | null;
+  email_items: { subject: string | null; from_name: string | null; from_address: string | null; received_at: string | null; web_link: string | null } | null;
+  actions: { title: string } | null };
+
+const post = async (body: object) => {
+  const r = await fetch("/api/admin/proposals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error ?? `Error ${r.status}`);
+  return j;
+};
 
 export default function InboxPage() {
   const { data: me } = useMe();
@@ -24,6 +34,15 @@ export default function InboxPage() {
       .select("*, email_items(subject,from_name,from_address,received_at,web_link,summary,attachments)")
       .eq("status", "pending").order("created_at", { ascending: false }).limit(200))) as Proposal[],
   });
+  const { data: merged = [] } = useQuery({
+    queryKey: ["proposals", "merged"],
+    enabled: me?.role === "admin",
+    queryFn: async () => (await must(sb().from("proposals")
+      .select("id,title,merged_into,action_id,merge_reason, email_items(subject,from_name,from_address,received_at,web_link), actions(title)")
+      .eq("status", "merged").order("created_at", { ascending: false }).limit(1000))) as Merged[],
+  });
+  const into = (id: string) => merged.filter((m) => m.merged_into === id);
+  const intoTasks = merged.filter((m) => !m.merged_into && m.action_id);
   if (me && me.role !== "admin") return <Empty>Only admins can see the email inbox.</Empty>;
   return (
     <div className="space-y-4">
@@ -35,13 +54,19 @@ export default function InboxPage() {
             straight onto it as an update; new work waits here for you to approve, adjust or dismiss.
           </p>
         </div>
-        <ScanNow />
+        <div className="flex flex-col items-end gap-2"><ScanNow /><FoldNow /></div>
       </div>
       <Section title={isLoading ? "Loading…" : `${proposals.length} waiting`}>
         {proposals.length === 0 ? <Empty>Nothing waiting. The scan runs every morning.</Empty> : (
-          <div className="space-y-3">{proposals.map((p) => <ProposalCard key={p.id} p={p} />)}</div>
+          <div className="space-y-3">{proposals.map((p) => <ProposalCard key={p.id} p={p} repeats={into(p.id)} />)}</div>
         )}
       </Section>
+      {intoTasks.length > 0 && (
+        <Section title={`${intoTasks.length} folded into existing tasks`}>
+          <p className="mb-2 text-xs text-gray-500">These proposals were already covered by a task, so their emails were added to that task&apos;s history. Put one back if it is really new work.</p>
+          <ul className="space-y-1 text-sm">{intoTasks.map((m) => <MergedRow key={m.id} m={m} target={m.actions?.title ?? "a task"} />)}</ul>
+        </Section>
+      )}
     </div>
   );
 }
@@ -76,13 +101,49 @@ function ScanNow() {
   );
 }
 
-function ProposalCard({ p }: { p: Proposal }) {
+// fold repeated proposals together (and into tasks that already cover them) - runs every morning too
+function FoldNow() {
+  const invalidate = useInvalidate();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  async function go() {
+    setBusy(true); setMsg(null);
+    try { const j = await post({ op: "merge" }); setMsg(j.into_proposal + j.into_task ? `Folded ${j.into_proposal} repeats, ${j.into_task} into existing tasks` : "No repeats found"); }
+    catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+    setBusy(false); invalidate("proposals");
+  }
+  return (
+    <div className="text-right">
+      <button onClick={go} disabled={busy} className="btn-ghost">{busy ? "Looking for repeats…" : "Fold repeats"}</button>
+      {msg && <div className="mt-1 text-[11px] text-gray-500">{msg}</div>}
+    </div>
+  );
+}
+
+function MergedRow({ m, target }: { m: Merged; target: string }) {
+  const invalidate = useInvalidate();
+  const [busy, setBusy] = useState(false);
+  const e = m.email_items;
+  return (
+    <li className="flex flex-wrap items-baseline gap-2 text-xs">
+      <span className="min-w-0 flex-1">
+        {e?.web_link ? <a href={e.web_link} target="_blank" rel="noreferrer" className="underline">{e.subject ?? m.title}</a> : e?.subject ?? m.title}
+        <span className="text-gray-500"> · {e?.from_name ?? e?.from_address} · {fmtDate(e?.received_at?.slice(0, 10))} · into &ldquo;{target}&rdquo;</span>
+      </span>
+      <button disabled={busy} onClick={async () => { setBusy(true); try { await post({ op: "unmerge", id: m.id }); } finally { setBusy(false); invalidate("proposals", "actions"); } }}
+        className="text-brand-700 underline">Put back</button>
+    </li>
+  );
+}
+
+function ProposalCard({ p, repeats }: { p: Proposal; repeats: Merged[] }) {
   const { data: markets = [] } = useMarkets();
   const { data: people = [] } = useProfiles();
   const { data: me } = useMe();
   const invalidate = useInvalidate();
   const [f, setF] = useState(p);
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
 
   async function decide(approve: boolean) {
     setBusy(true);
@@ -103,6 +164,8 @@ function ProposalCard({ p }: { p: Proposal }) {
       await must(sb().from("proposals").update({
         status: approve ? "approved" : "dismissed", action_id, decided_by: me?.id, decided_at: new Date().toISOString(),
       }).eq("id", p.id));
+      // the emails folded into this proposal follow it onto the new task
+      if (action_id && repeats.length) await post({ op: "follow", id: p.id, action_id });
       await invalidate("proposals", "actions");
     } finally {
       setBusy(false);
@@ -119,6 +182,12 @@ function ProposalCard({ p }: { p: Proposal }) {
       )}
       <input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} className="input mb-2 font-semibold" />
       {f.reason && <p className="mb-2 text-xs text-gray-600">Why: {f.reason}</p>}
+      {repeats.length > 0 && (
+        <div className="mb-2 text-xs">
+          <button onClick={() => setOpen(!open)} className="font-medium text-brand-700 underline">Raised in {repeats.length + 1} emails</button>
+          {open && <ul className="mt-1 space-y-1 border-l-2 border-gray-200 pl-2">{repeats.map((m) => <MergedRow key={m.id} m={m} target={p.title} />)}</ul>}
+        </div>
+      )}
       <div className="grid gap-2 md:grid-cols-5">
         <select value={f.market_id ?? ""} onChange={(e) => setF({ ...f, market_id: e.target.value || null })} className="input">
           <option value="">Group-wide</option>{markets.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}

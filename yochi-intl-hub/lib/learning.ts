@@ -107,11 +107,16 @@ export async function gatherSignals(db: Db, since: string) {
     .map((c) => ({ outcome: c.status === "reopened" ? "Hub closed it, a person REOPENED it" : c.status === "accepted" ? "confirmed done" : "person said NOT done yet",
       task: c.actions?.title, market: code(c.actions?.market_id), hub_evidence: cut(c.evidence, 500), confidence: c.confidence }));
 
-  return { plan_rewrites, draft_outcomes, proposal_outcomes, finding_outcomes, person_guidance, done_outcomes };
+  // 7. task tidy-ups accepted or left alone
+  const { data: tidy } = await db.from("hygiene_findings").select("kind,reason,status,actions:action_id(title,market_id)").in("status", ["applied", "dismissed"]).gte("decided_at", since).limit(60);
+  const tidy_outcomes = ((tidy ?? []) as unknown as { kind: string; reason: string; status: string; actions: { title: string; market_id: string | null } | null }[])
+    .map((t) => ({ outcome: t.status === "applied" ? "accepted" : "left as it was", kind: t.kind, task: t.actions?.title, market: code(t.actions?.market_id), hub_reason: cut(t.reason, 300) }));
+
+  return { plan_rewrites, draft_outcomes, proposal_outcomes, finding_outcomes, person_guidance, done_outcomes, tidy_outcomes };
 }
 export type Signals = Awaited<ReturnType<typeof gatherSignals>>;
 export const signalCounts = (s: Signals) => ({ plan_rewrites: s.plan_rewrites.length, drafts: s.draft_outcomes.length, proposals: s.proposal_outcomes.length,
-  findings: s.finding_outcomes.length, guidance: s.person_guidance.length, done_checks: s.done_outcomes.length });
+  findings: s.finding_outcomes.length, guidance: s.person_guidance.length, done_checks: s.done_outcomes.length, tidy_ups: s.tidy_outcomes.length });
 
 // ---------------------------------------------------------------- learning
 const Lesson = z.object({
