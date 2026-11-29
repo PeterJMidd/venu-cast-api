@@ -68,13 +68,20 @@ export async function runRecharges(db: Db) {
         select distinct invoicenumber, status, currencycode, try_cast(total as double) total, try_cast(amountdue as double) due,
                cast(cast(duedate as date) as varchar) dued, cast(cast(date as date) as varchar) d, contact_name, reference
         from Invoices where XeroOrganisationId = ${Number(a.org)} and invoicenumber in (${invNums.map((n) => `'${n.replace(/'/g, "''")}'`).join(",")})`);
-      const recs = invs.filter((i) => ![2, 5].includes(Number(i.status))).map((i) => ({
+      // the lake can hold the same invoice more than once (snapshots with a different amount still owed): keep one per
+      // invoice - the lowest amount due is the latest - or the save rejects the whole batch and overdue counts it twice
+      const one = new Map<string, (typeof invs)[number]>();
+      for (const i of invs) { const k = i.invoicenumber, cur = one.get(k); if (!cur || num(i.due) < num(cur.due)) one.set(k, i); }
+      const recs = [...one.values()].filter((i) => ![2, 5].includes(Number(i.status))).map((i) => ({
         org: a.org, invoice_number: i.invoicenumber, market_id: a.market_id, account_code: a.account_code, contact: i.contact_name,
         invoice_date: i.d, due_date: i.dued, currency: i.currencycode, total: num(i.total), outstanding: num(i.due),
         status: STATUS_NAMES[Number(i.status)] ?? String(i.status),
         description: rows.find((x) => x.invoice_number === i.invoicenumber && x.description)?.description?.slice(0, 300) ?? i.reference,
       }));
-      for (let i = 0; i < recs.length; i += 500) await db.from("recharge_invoices").upsert(recs.slice(i, i + 500), { onConflict: "org,invoice_number" });
+      for (let i = 0; i < recs.length; i += 500) {
+        const { error } = await db.from("recharge_invoices").upsert(recs.slice(i, i + 500), { onConflict: "org,invoice_number" });
+        if (error) console.error(`[recharges] saving invoices for ${a.label}: ${error.message}`);   // recorded in db_errors; carry on with the other accounts
+      }
       for (const i of recs) if (i.outstanding > 0 && i.due_date && i.due_date < todayS && i.status === "AUTHORISED") {
         overdueN++; overdueAmt += i.outstanding; overdueList.push(`${i.invoice_number} (${i.currency} ${Math.round(i.outstanding).toLocaleString()}, due ${i.due_date})`);
       }

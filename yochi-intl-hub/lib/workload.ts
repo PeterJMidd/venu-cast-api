@@ -96,7 +96,7 @@ export async function proposeRebalance(db: Db) {
   });
   const rules = await rulesFor(db, ["plans", "general"], { allMarkets: true });
   const msg = await new Anthropic().beta.messages.stream({
-    model: "claude-opus-5-5", max_tokens: 8000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+    model: "claude-opus-5-5", max_tokens: 32000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
     output_config: { effort: "medium", format: betaZodOutputFormat(Out) },
     messages: [{ role: "user", content: `${rules}You balance the Yo-Chi international finance team's workload. Today is ${today}.
 Team split (who should own what): Hollie Wang - international tax and SG/UK filings; Steven Thompson - USA; Shannon - other statutory and commercial; Krista - payroll; Peter Middleton - agreements and deals.
@@ -117,6 +117,7 @@ TASKS WITH NO PERSON:
 ${placeholder.map(row).join("\n") || "none"}` }],
   }).finalMessage();
   if (msg.stop_reason === "refusal") throw new Error("model declined");
+  if (msg.stop_reason === "max_tokens") throw new Error("The answer was longer than the output limit (32,000 tokens) and was cut off");
   const x = Out.parse(JSON.parse(msg.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("")));
   const seen = (rows: { kind: string; action_id: string }[] | null, k: string, id: string) => (rows ?? []).some((r) => r.kind === k && r.action_id === id);
   // projected load as moves are accepted (the model does not add up what it hands one person)
@@ -171,7 +172,7 @@ export async function proposeOwners(db: Db) {
   const Out = z.object({ owners: z.array(z.object({ task_id: z.string(), owner_email: z.string(), reason: z.string() })) });
   const rules = await rulesFor(db, ["plans", "general"], { allMarkets: true });
   const msg = await new Anthropic().beta.messages.stream({
-    model: "claude-opus-5-5", max_tokens: 8000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+    model: "claude-opus-5-5", max_tokens: 32000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
     output_config: { effort: "medium", format: betaZodOutputFormat(Out) },
     messages: [{ role: "user", content: `${rules}Give every task below an owner from the Yo-Chi international finance team. Today is ${today}.
 Team split: Hollie Wang (holliew@yochi.com.au) - international tax and SG/UK filings; Steven Thompson (stevent@yochi.com.au) - USA; Shannon (shannonb@yochi.com.au) - other statutory, commercial, insurance and admin follow-up; Krista (kristal@yochi.com.au) - payroll; Peter Middleton (peterm@yochi.com.au) - agreements, deals, signing and decisions only he can make.
@@ -184,6 +185,7 @@ TASKS (id | market | stream | due | priority | title - detail):
 ${todo.map((a) => `${a.id} | ${code(a.market_id)} | ${a.stream ?? "-"} | ${a.due_date ?? "none"} | ${a.priority} | ${a.title} - ${String(a.description ?? "").slice(0, 160).replace(/\s+/g, " ")}`).join("\n")}` }],
   }).finalMessage();
   if (msg.stop_reason === "refusal") throw new Error("model declined");
+  if (msg.stop_reason === "max_tokens") throw new Error("The answer was longer than the output limit (32,000 tokens) and was cut off");
   const x = Out.parse(JSON.parse(msg.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("")));
   for (const o of x.owners) {
     const a = todo.find((t) => t.id === o.task_id);

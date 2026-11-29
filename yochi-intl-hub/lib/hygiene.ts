@@ -46,7 +46,7 @@ export async function findTidyUps(db: Db) {
   const rules = await rulesFor(db, ["general", "plans"], { allMarkets: true });
   const list = open.map((a) => `${a.id} | ${code(a.market_id)} | ${a.stream ?? "-"} | ${who(a.assignee_id) || a.assignee_text || "-"} | due ${a.due_date ?? "NONE"} | ${a.title} | ${cut(a.description, 160).replace(/\s+/g, " ")}`).join("\n");
   const msg = await new Anthropic().beta.messages.stream({
-    model: "claude-opus-5-5", max_tokens: 12000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+    model: "claude-opus-5-5", max_tokens: 32000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
     output_config: { effort: "medium", format: betaZodOutputFormat(Tidy) },
     messages: [{ role: "user", content: `${rules}You keep the Yo-Chi International Hub's open-task list tidy. Today is ${new Date().toLocaleDateString("en-CA", { timeZone: "Australia/Melbourne" })}.
 Find only CLEAR problems:
@@ -62,6 +62,7 @@ OPEN TASKS (id | market | stream | owner | due | title | detail):
 ${list}` }],
   }).finalMessage();
   if (msg.stop_reason === "refusal") throw new Error("model declined");
+  if (msg.stop_reason === "max_tokens") throw new Error("The answer was longer than the output limit (32,000 tokens) and was cut off");
   const x = Tidy.parse(JSON.parse(msg.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("")));
 
   const ids = new Set(open.map((a) => a.id));
