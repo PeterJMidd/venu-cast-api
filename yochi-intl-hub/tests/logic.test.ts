@@ -261,3 +261,17 @@ test("proposal triage: keywords keep names and numbers, overlap weights numbers"
   assert.equal(overlap(["philippines", "1157310"], "DAU filed for IR 1157310 (Philippines)"), 3);
   assert.equal(overlap(["philippines"], "UK funding"), 0);
 });
+
+import { finalRisk, inWindow, worsened } from "../lib/riskradar";
+test("risk radar: window, overdue is late, owners told only when it gets worse", () => {
+  assert.equal(inWindow({ due_date: "2026-12-15", risk_checked_at: null }, "2026-11-30"), true);
+  assert.equal(inWindow({ due_date: "2027-01-31", risk_checked_at: null }, "2026-11-30"), false);
+  assert.equal(inWindow({ due_date: null, risk_checked_at: null }, "2026-11-30"), false);
+  assert.equal(inWindow({ due_date: "2026-11-01", risk_checked_at: "2026-11-29T22:00:00Z" }, "2026-11-30"), false);   // 9am 30 Nov Melbourne: already rated today
+  assert.equal(finalRisk("on_track", "2026-11-20", "2026-11-30"), "late");
+  assert.equal(finalRisk("late", "2026-12-20", "2026-11-30"), "at_risk");
+  assert.equal(worsened(null, "at_risk"), true);
+  assert.equal(worsened("at_risk", "at_risk"), false);
+  assert.equal(worsened("late", "at_risk"), false);
+  assert.equal(worsened("at_risk", "late"), true);
+});

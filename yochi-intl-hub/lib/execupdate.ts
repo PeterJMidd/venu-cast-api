@@ -43,6 +43,7 @@ export async function gatherExec(db: Db) {
   const { count: looksDone } = await db.from("completion_checks").select("id", { count: "exact", head: true }).eq("status", "pending");
   const { data: waits } = await db.from("waits").select("party_type,party_name,waiting_for,since,chases,status,actions(title)").neq("status", "resolved").order("since").limit(200);
   const { data: outbox } = await db.from("email_drafts").select("kind,created_at").eq("status", "draft").limit(1000);
+  const { data: risky } = await db.from("actions").select("title,market_id,assignee_id,due_date,risk,risk_note,risk_next_step,risk_since").in("risk", ["at_risk", "late"]).not("status", "in", "(done,cancelled)").order("due_date").limit(200);
   const { data: learned } = await db.from("learned_rules").select("rule,scope").eq("source", "learned").eq("status", "active").gte("created_at", since).limit(10);
   const count = <T,>(rows: T[] | null, key: (r: T) => string) => (rows ?? []).reduce<Record<string, number>>((a, r) => { const k = key(r); a[k] = (a[k] ?? 0) + 1; return a; }, {});
   return {
@@ -72,6 +73,9 @@ export async function gatherExec(db: Db) {
         longest_external: w.filter((x) => x.party_type === "external" && x.status !== "escalate").slice(0, 5).map(row), internal: w.filter((x) => x.party_type === "internal").map(row) }; })(),
     closed_by_hub_on_evidence: ((hubClosed ?? []) as unknown as { evidence: string; actions: { title: string } | null }[]).map((c) => ({ task: c.actions?.title, evidence: c.evidence.slice(0, 200) })),
     tasks_that_look_done_awaiting_a_yes: looksDone ?? 0,
+    delivery_risk: { late: (risky ?? []).filter((r) => r.risk === "late").length, at_risk: (risky ?? []).filter((r) => r.risk === "at_risk").length,
+      newly_flagged: (risky ?? []).filter((r) => r.risk_since && r.risk_since >= since).map((r) => ({ title: r.title, market: mk(r.market_id), owner: who(r.assignee_id), due: r.due_date, risk: r.risk, why: r.risk_note, next_step: r.risk_next_step })),
+      by_owner: count(risky, (r) => who(r.assignee_id)) },
   };
 }
 export type ExecFacts = Awaited<ReturnType<typeof gatherExec>>;

@@ -6,6 +6,7 @@ import { processObligationQueue } from "@/lib/obligationverify";
 import { processSourceQueue } from "@/lib/sourcesync";
 import { sbAdmin } from "@/lib/supabase/server";
 import { detectDone } from "@/lib/donedetect";
+import { assessRisk } from "@/lib/riskradar";
 
 export const fetchCache = "force-no-store";
 export const dynamic = "force-dynamic";
@@ -27,5 +28,9 @@ export async function GET(req: Request) {
   const [n, k, v, d] = await Promise.all([processQueue(db), processKnowledgeQueue(db), processObligationQueue(db), processSourceQueue(db, 3).catch(() => 0)]);
   // every half hour: tasks with new evidence -> done? (closes the clear ones, asks about the rest)
   const done = new Date().getUTCMinutes() % 30 < 5 ? await detectDone(db, { limit: 16 }).catch((e) => ({ error: String(e) })) : null;
-  return NextResponse.json({ ok: true, ran: n, playbooks: k, compliance_checks: v, documents: d, done });
+  // from 5am Melbourne: rate the delivery risk of tasks due in the next three weeks, 24 a tick, each once a day
+  // (all rated before the 7am update; later ticks only pick up tasks not yet rated today)
+  const hour = Number(new Date().toLocaleString("en-AU", { timeZone: "Australia/Melbourne", hour: "numeric", hour12: false }));
+  const risk = hour >= 5 ? await assessRisk(db, { limit: 24 }).catch((e) => ({ error: String(e) })) : null;
+  return NextResponse.json({ ok: true, ran: n, playbooks: k, compliance_checks: v, documents: d, done, risk });
 }
