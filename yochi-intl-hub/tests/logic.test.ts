@@ -275,3 +275,21 @@ test("risk radar: window, overdue is late, owners told only when it gets worse",
   assert.equal(worsened("late", "at_risk"), false);
   assert.equal(worsened("at_risk", "late"), true);
 });
+
+import { loadGrid, overBy, validMove, weekStart } from "../lib/workload";
+test("workload: weeks, overload, safe date moves", () => {
+  assert.equal(weekStart("2026-12-03"), "2026-11-30");
+  assert.equal(weekStart("2026-11-29"), "2026-11-23");   // Sunday belongs to the week before
+  const g = loadGrid([{ assignee_id: "h", due_date: "2026-11-20" }, { assignee_id: "h", due_date: "2026-12-01" }, { assignee_id: "h", due_date: "2026-12-08", risk: "at_risk" }, { assignee_id: null, due_date: null }], "2026-11-30");
+  assert.deepEqual(g.get("h")!.weeks.slice(0, 2), [1, 1]);
+  assert.equal(g.get("h")!.overdue, 1);
+  assert.equal(g.get("h")!.atRisk, 1);
+  assert.equal(g.get("none")!.open, 1);
+  assert.equal(overBy({ overdue: 2, next21: 18 }, 6), 2);
+  assert.equal(g.get("h")!.next21, 2);
+  assert.equal(validMove("move_date", { due_date: "2026-12-05", deadlineLinked: true }, "2026-12-20", "2026-11-30"), false);
+  assert.equal(validMove("move_date", { due_date: "2026-12-05", deadlineLinked: false }, "2026-12-20", "2026-11-30"), true);
+  assert.equal(validMove("move_date", { due_date: "2026-12-05", deadlineLinked: false }, "2026-12-01", "2026-11-30"), false);
+  assert.equal(validMove("move_date", { due_date: "2026-12-05", deadlineLinked: false }, "2027-03-01", "2026-11-30"), false);
+  assert.equal(validMove("move_owner", { due_date: null, deadlineLinked: true }, "", "2026-11-30"), true);
+});

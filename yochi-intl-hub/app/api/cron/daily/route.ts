@@ -18,6 +18,7 @@ import { runLearning } from "@/lib/learning";
 import { chaseWaits } from "@/lib/waits";
 import { expireDrafts } from "@/lib/outbox";
 import { findTidyUps } from "@/lib/hygiene";
+import { proposeRebalance } from "@/lib/workload";
 import { mergeProposals } from "@/lib/proposalmerge";
 import { triageProposals } from "@/lib/proposaltriage";
 import { buildPack } from "@/lib/pnl";
@@ -173,6 +174,8 @@ export async function GET(req: Request) {
     // task tidy-ups (duplicates, wrong market, missing stream/date, owner outside the team split) -> Decisions
     try {
       (stats as Record<string, number>).tidy_ups = (await findTidyUps(db)).proposed;
+      // then workload: overloaded people's tasks moved / re-dated, placeholder owners replaced (proposals only)
+      (stats as Record<string, number>).workload_moves = (await proposeRebalance(db)).proposed;
     } catch (e) {
       console.error("[daily] tidy-ups", e instanceof Error ? e.message : e);
     }

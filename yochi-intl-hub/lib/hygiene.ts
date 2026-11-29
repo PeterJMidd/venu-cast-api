@@ -133,10 +133,12 @@ export async function decideTidyUp(db: Db, id: string, decision: "accept" | "kee
   let result = "Done";
   if (f.kind === "duplicate") { await mergeInto(db, f.action_id, f.other_action_id, me.name); result = "Merged"; }
   else {
-    const patch = f.kind === "wrong_market" ? { market_id: f.market_id } : f.kind === "no_stream" ? { stream: f.stream } : f.kind === "no_due" ? { due_date: f.due_date } : { assignee_id: f.assignee_id, assignee_text: null };
+    const patch = f.kind === "wrong_market" ? { market_id: f.market_id } : f.kind === "no_stream" ? { stream: f.stream } : f.kind === "no_due" || f.kind === "move_date" ? { due_date: f.due_date }
+      : { assignee_id: f.assignee_id, assignee_text: null };
     await db.from("actions").update({ ...patch, sync_dirty: true }).eq("id", f.action_id);
     // a task raised from a compliance obligation: fix the obligation and its calendar too, or next period's task repeats the mistake
-    if (f.kind === "wrong_market" || f.kind === "wrong_owner") {
+    // (a workload move_owner is for this task only; wrong_owner / no_owner also fix who owns the obligation)
+    if (f.kind === "wrong_market" || f.kind === "wrong_owner" || f.kind === "no_owner") {
       const { data: evs } = await db.from("events").select("obligation_id").eq("action_id", f.action_id).not("obligation_id", "is", null).limit(1);
       const ob = evs?.[0]?.obligation_id;
       if (ob) {
@@ -147,7 +149,10 @@ export async function decideTidyUp(db: Db, id: string, decision: "accept" | "kee
         } else await db.from("obligations").update({ owner_id: f.assignee_id, owner_text: null }).eq("id", ob);
       }
     }
-    result = { wrong_market: "Re-filed", no_stream: "Stream set", no_due: "Due date set", wrong_owner: "Owner changed" }[f.kind as string] ?? "Done";
+    if (f.kind === "move_owner" || f.kind === "move_date" || f.kind === "no_owner") {
+      await db.from("comments").insert({ action_id: f.action_id, author_text: "Hub (workload)", body: `${f.kind === "move_date" ? `Due date moved to ${f.due_date}` : "Owner changed"} by ${me.name} to balance the team's workload: ${f.reason}` });
+    }
+    result = { wrong_market: "Re-filed", no_stream: "Stream set", no_due: "Due date set", wrong_owner: "Owner changed", no_owner: "Owner set", move_owner: "Moved", move_date: "Date moved" }[f.kind as string] ?? "Done";
   }
   await db.from("hygiene_findings").update({ status: "applied", decided_by: me.id, decided_at: now }).eq("id", id);
   return result;
