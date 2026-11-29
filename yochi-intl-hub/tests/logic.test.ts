@@ -189,3 +189,22 @@ test("a task is re-checked only when evidence is newer than the last check", () 
   assert.equal(needsCheck({ done_checked_at: "2026-11-21T00:00:00Z", created_at: "2026-11-01" }, "2026-11-20T00:00:00Z"), false);
   assert.equal(needsCheck({ done_checked_at: null, created_at: "2026-11-01" }, null), false);
 });
+
+// ---- waiting on others: when to chase ----
+import { addBusinessDays, chaseGap, firstChase } from "../lib/waits";
+test("chase dates skip weekends", () => {
+  assert.equal(addBusinessDays("2026-11-27", 1), "2026-11-30");   // Fri -> Mon
+  assert.equal(addBusinessDays("2026-11-27", 5), "2026-12-04");   // Fri -> next Fri
+  assert.equal(addBusinessDays("2026-11-30", 3), "2026-12-03");
+});
+test("chase sooner when the task is due soon or late", () => {
+  assert.equal(chaseGap("2026-11-29", null), 5);
+  assert.equal(chaseGap("2026-11-29", "2026-12-31"), 5);
+  assert.equal(chaseGap("2026-11-29", "2026-12-05"), 3);
+  assert.equal(chaseGap("2026-11-29", "2026-11-20"), 2);
+});
+test("a partner is not chased for something it owes before it falls due", () => {
+  assert.equal(firstChase("2026-11-29", "2026-11-29", "2026-12-07", true), "2026-12-08");   // SG royalty due 7 Dec
+  assert.equal(firstChase("2026-11-29", "2026-11-29", "2027-02-19", false), "2026-12-04");  // adviser work due Feb: normal 5 business days
+  assert.equal(firstChase("2026-11-24", "2026-11-29", "2026-12-01", false), "2026-11-27");  // internal: normal gap
+});
