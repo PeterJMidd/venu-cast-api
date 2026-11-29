@@ -6,6 +6,7 @@ import { sb } from "@/lib/supabase/client";
 import { must, useInvalidate, useMarkets, useMe } from "@/lib/hooks";
 import { Empty, Section } from "@/components/ui";
 import PrintButton from "@/components/PrintButton";
+import { selectAll } from "@/lib/pages";
 
 type Sum = { org: number; account_code: string; market_id: string | null; label: string; costs: number; recovered: number; unrecovered: number;
   aged_60: number; oldest_open: string | null; last_recovery: string | null; overdue_invoices: number; overdue_amount: number; checked_at: string };
@@ -33,7 +34,7 @@ export default function RechargesPage() {
   const { data: lines = [] } = useQuery({
     queryKey: ["recharge_lines", open],
     enabled: !!sel,
-    queryFn: async () => (await must(sb().from("recharge_lines").select("*").eq("org", sel!.org).eq("account_code", sel!.account_code).order("txn_date", { ascending: false }).limit(2000))) as Line[],
+    queryFn: async () => (await selectAll((a, b) => sb().from("recharge_lines").select("*").eq("org", sel!.org).eq("account_code", sel!.account_code).order("txn_date", { ascending: false }).order("id").range(a, b))) as Line[],
   });
   const { data: invs = [] } = useQuery({
     queryKey: ["recharge_invoices", open],

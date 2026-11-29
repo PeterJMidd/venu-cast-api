@@ -4,6 +4,7 @@
 //  findDuplicates: likely duplicates (same person entered twice) are proposed as merges in Decisions
 //  mergeContacts:  keep one, fill its blank details from the other, keep every market link, delete the other
 import type { sbAdmin } from "./supabase/server";
+import { selectAll } from "./pages";
 
 type Db = ReturnType<typeof sbAdmin>;
 type C = { id: string; full_name: string; organisation: string | null; email: string | null; phone: string | null; role_title: string | null; country: string | null;
@@ -49,7 +50,7 @@ export function keeperOf(a: C, b: C) {
 export async function linkContacts(db: Db) {
   const [{ data: firms }, { data: people }] = await Promise.all([
     db.from("firms").select("id,category,email_domains,name"),
-    db.from("contacts").select("id,email,firm_id,contact_type,organisation").limit(5000),
+    selectAll((a, b) => db.from("contacts").select("id,email,firm_id,contact_type,organisation").order("id").range(a, b)).then((data) => ({ data })),
   ]);
   let linked = 0, typed = 0;
   for (const p of people ?? []) {
@@ -65,7 +66,7 @@ export async function linkContacts(db: Db) {
 
 export async function findDuplicates(db: Db) {
   const [{ data: people }, { data: seen }] = await Promise.all([
-    db.from("contacts").select("*").eq("approved", true).limit(5000),
+    selectAll((a, b) => db.from("contacts").select("*").eq("approved", true).order("id").range(a, b)).then((data) => ({ data })),
     db.from("contact_merges").select("keep_id,drop_id"),
   ]);
   const ps = (people ?? []) as C[];

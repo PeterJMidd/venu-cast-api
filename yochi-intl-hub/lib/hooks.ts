@@ -5,6 +5,7 @@ import { sb } from "./supabase/client";
 import type {
   Action, ChecklistItem, Comment, Contact, Doc, FeeTerm, HubEvent, Issue, Knowledge, Market, Profile,
 } from "./types";
+import { selectAll } from "./pages";
 
 async function rows<T>(q: PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
   const { data, error } = await q;
@@ -41,12 +42,12 @@ export const useMarkets = () =>
 export const useActions = (opts: { marketId?: string | null; openOnly?: boolean } = {}) =>
   useQuery({
     queryKey: ["actions", opts],
-    queryFn: () => {
-      let q = sb().from("actions").select("*").order("due_date", { ascending: true, nullsFirst: false }).limit(2000);
+    queryFn: () => selectAll<Action>((a, b) => {   // every task, done ones included: page past the 1,000-row cap
+      let q = sb().from("actions").select("*").order("due_date", { ascending: true, nullsFirst: false }).order("id").range(a, b);
       if (opts.marketId) q = q.eq("market_id", opts.marketId);
       if (opts.openOnly) q = q.not("status", "in", "(done,cancelled)");
-      return rows<Action>(q);
-    },
+      return q as never;
+    }),
   });
 
 export const useComments = (actionId: string | null) =>
@@ -59,11 +60,11 @@ export const useComments = (actionId: string | null) =>
 export const useChecklist = (marketId?: string) =>
   useQuery({
     queryKey: ["checklist", marketId ?? "all"],
-    queryFn: () => {
-      let q = sb().from("checklist_items").select("*").order("sort").limit(5000);
+    queryFn: () => selectAll<ChecklistItem>((a, b) => {   // 700+ items and growing: page past the 1,000-row cap
+      let q = sb().from("checklist_items").select("*").order("sort").order("id").range(a, b);
       if (marketId) q = q.eq("market_id", marketId);
-      return rows<ChecklistItem>(q);
-    },
+      return q as never;
+    }),
   });
 
 export const useIssues = (marketId?: string) =>
@@ -89,11 +90,11 @@ export const useEvents = (from: string, to: string, marketId?: string) =>
 export const useDocs = (marketId?: string) =>
   useQuery({
     queryKey: ["docs", marketId ?? "all"],
-    queryFn: () => {
-      let q = sb().from("documents").select("*").order("created_at", { ascending: false }).limit(2000);
+    queryFn: () => selectAll<Doc>((a, b) => {
+      let q = sb().from("documents").select("*").order("created_at", { ascending: false }).order("id").range(a, b);
       if (marketId) q = q.eq("market_id", marketId);
-      return rows<Doc>(q);
-    },
+      return q as never;
+    }),
   });
 
 export const useContacts = () =>

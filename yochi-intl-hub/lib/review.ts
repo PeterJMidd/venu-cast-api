@@ -4,6 +4,7 @@
 // short board-level review with a RAG status. market_id null = group review.
 import Anthropic from "@anthropic-ai/sdk";
 import type { sbAdmin } from "./supabase/server";
+import { selectAll } from "./pages";
 
 type Db = ReturnType<typeof sbAdmin>;
 
@@ -17,8 +18,8 @@ async function marketFacts(db: Db, marketIds: string[], period: string) {
   const { start, end, first, next } = monthBounds(period);
   const nextEnd = new Date(Date.UTC(new Date(next).getUTCFullYear(), new Date(next).getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
   const [checklist, moves, actionsDone, actionsOpen, issuesAll, fees, mins, packs, emails, knowledge, oneOff, sched, recharges] = await Promise.all([
-    db.from("checklist_items").select("market_id,stream,status").in("market_id", marketIds),
-    db.from("audit_log").select("row_id,new_row,old_row,at").eq("table_name", "checklist_items").eq("op", "UPDATE").gte("at", start).lt("at", end).limit(2000),
+    selectAll((a, b) => db.from("checklist_items").select("market_id,stream,status").in("market_id", marketIds).order("id").range(a, b)).then((data) => ({ data })),
+    selectAll((a, b) => db.from("audit_log").select("row_id,new_row,old_row,at").eq("table_name", "checklist_items").eq("op", "UPDATE").gte("at", start).lt("at", end).order("at").order("id").range(a, b)).then((data) => ({ data })),
     db.from("actions").select("title,market_id,completed_at,assignee_text,assignee_id").in("market_id", marketIds).eq("status", "done").gte("completed_at", start).lt("completed_at", end),
     db.from("actions").select("title,market_id,due_date,priority,requested_by,assignee_id").in("market_id", marketIds).not("status", "in", "(done,cancelled)").order("due_date"),
     db.from("issues").select("title,market_id,severity,status,raised_at,resolved_at,resolution").in("market_id", marketIds),

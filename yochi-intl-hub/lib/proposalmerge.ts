@@ -49,7 +49,7 @@ export function planMerges(r: MergeResult, pendingIds: Set<string>, taskIds: Set
 export async function mergeProposals(db: Db, opts: { dry?: boolean } = {}) {
   const [{ data: pend }, { data: tasks }, { data: markets }] = await Promise.all([
     db.from("proposals").select("id,market_id,title,description,reason,email_item_id,created_at").eq("status", "pending").order("created_at").limit(600),
-    db.from("actions").select("id,market_id,title,status").neq("status", "cancelled").order("created_at", { ascending: false }).limit(1200),
+    db.from("actions").select("id,market_id,title,status").neq("status", "cancelled").order("created_at", { ascending: false }).limit(1000),   // the latest 1,000 (one request returns at most 1,000 rows)
     db.from("markets").select("id,code"),
   ]);
   const stats = { pending: pend?.length ?? 0, into_proposal: 0, into_task: 0, ops: [] as MergeOp[] };

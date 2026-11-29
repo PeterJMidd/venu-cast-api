@@ -5,6 +5,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
 import { domainOf, linkContacts } from "./contacttidy";
+import { selectAll } from "./pages";
 
 type Db = ReturnType<typeof sbAdmin>;
 const cut = (s: unknown, n: number) => { const t = String(s ?? ""); return t.length > n ? `${t.slice(0, n)}…` : t; };
@@ -33,7 +34,7 @@ export function unlinkedDomains(people: { email: string | null; firm_id: string 
 
 export async function suggestFirms(db: Db) {
   const [{ data: people }, { data: firms }, { data: markets }, { data: seen }] = await Promise.all([
-    db.from("contacts").select("email,firm_id,full_name,organisation,role_title,notes").eq("approved", true).limit(5000),
+    selectAll((a, b) => db.from("contacts").select("email,firm_id,full_name,organisation,role_title,notes").eq("approved", true).order("id").range(a, b)).then((data) => ({ data })),
     db.from("firms").select("id,name,category,country,email_domains"),
     db.from("markets").select("code,name"),
     db.from("firm_suggestions").select("domain"),

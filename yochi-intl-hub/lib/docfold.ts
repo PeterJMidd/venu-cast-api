@@ -12,6 +12,7 @@ import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
 import { rulesFor } from "./learning";
 import { planMerges } from "./proposalmerge";
+import { selectAll } from "./pages";
 
 type Db = ReturnType<typeof sbAdmin>;
 const cut = (s: unknown, n: number) => { const t = String(s ?? ""); return t.length > n ? `${t.slice(0, n)}…` : t; };
@@ -36,7 +37,7 @@ const Out = z.object({
 });
 
 export async function foldFindings(db: Db, opts: { dry?: boolean; market?: string } = {}) {
-  const { data: rvs } = await db.from("source_reviews").select("id,item_id,market_id,file_name,created_at,findings").limit(2000);
+  const { data: rvs } = await selectAll((a, b) => db.from("source_reviews").select("id,item_id,market_id,file_name,created_at,findings").order("id").range(a, b)).then((data) => ({ data }));
   const reviews = (rvs ?? []) as Review[];
   const files = await selectIn<{ item_id: string; path: string; modified_at: string }>([...new Set(reviews.map((r) => r.item_id))], (ids) =>
     db.from("source_files").select("item_id,path,modified_at").in("item_id", ids));
@@ -60,7 +61,7 @@ export async function foldFindings(db: Db, opts: { dry?: boolean; market?: strin
     const fid = new Map<string, string>(); const back = new Map<string, string>();
     open.forEach(([k], i) => { fid.set(k, `F${i + 1}`); back.set(`F${i + 1}`, k); });
     const [{ data: tasks }, { data: issues }, { data: obs }] = await Promise.all([
-      (mid ? db.from("actions").select("id,title,status").or(`market_id.eq.${mid},market_id.is.null`) : db.from("actions").select("id,title,status")).neq("status", "cancelled").limit(1500),
+      (mid ? db.from("actions").select("id,title,status").or(`market_id.eq.${mid},market_id.is.null`) : db.from("actions").select("id,title,status")).neq("status", "cancelled").limit(1000),   // one request returns at most 1,000 rows
       (mid ? db.from("issues").select("id,title,status").or(`market_id.eq.${mid},market_id.is.null`) : db.from("issues").select("id,title,status")).limit(800),
       (mid ? db.from("obligations").select("id,title").or(`market_id.eq.${mid},market_id.is.null`) : db.from("obligations").select("id,title")).eq("is_active", true).limit(800),
     ]);

@@ -6,6 +6,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
 import { rulesFor } from "./learning";
+import { selectAll } from "./pages";
 
 type Db = ReturnType<typeof sbAdmin>;
 const cut = (s: unknown, n: number) => { const t = String(s ?? ""); return t.length > n ? `${t.slice(0, n)}…` : t; };
@@ -32,7 +33,7 @@ export function pickKeeper<T extends { id: string; asana_gid: string | null; cre
 
 export async function findTidyUps(db: Db) {
   const [{ data: open }, { data: markets }, { data: streams }, { data: people }, { data: pending }, { data: dismissed }] = await Promise.all([
-    db.from("actions").select("id,title,description,market_id,stream,assignee_id,assignee_text,due_date,created_at,asana_gid").not("status", "in", "(done,cancelled)").limit(1000),
+    selectAll((a, b) => db.from("actions").select("id,title,description,market_id,stream,assignee_id,assignee_text,due_date,created_at,asana_gid").not("status", "in", "(done,cancelled)").order("id").range(a, b)).then((data) => ({ data })),
     db.from("markets").select("id,code,name").eq("is_active", true),
     db.from("streams").select("code,name"),
     db.from("profiles").select("id,full_name,email").eq("is_active", true),

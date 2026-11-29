@@ -16,6 +16,7 @@ import { DraftCard } from "@/components/AgentPanel";
 import BulkRun from "@/components/BulkRun";
 import { GuidanceNotes, PlanVersions, type Plan } from "@/components/PlanGuidance";
 import { Empty } from "@/components/ui";
+import { selectAll } from "@/lib/pages";
 
 type Run = { id: string; action_id: string; mode: string; status: string; output: string | null; question: string | null; created_at: string };
 type Draft = { id: string; action_id: string; to_addresses: string | null; cc_addresses: string | null; subject: string; body: string; status: string; created_at: string };
@@ -47,19 +48,19 @@ export default function ExecutePage() {
 
   const { data: runs = [] } = useQuery({
     queryKey: ["agent_runs", "execution"],
-    queryFn: async () => (await must(sb().from("agent_runs").select("id,action_id,mode,status,output,question,created_at")
-      .in("mode", ["propose", "execute", "research"]).order("created_at", { ascending: false }).limit(3000))) as Run[],
+    queryFn: async () => (await selectAll((a, b) => sb().from("agent_runs").select("id,action_id,mode,status,output,question,created_at")
+      .in("mode", ["propose", "execute", "research"]).order("created_at", { ascending: false }).order("id").range(a, b))) as Run[],
     refetchInterval: (q) => ((q.state.data as Run[] | undefined)?.some((r) => r.status === "running" || r.status === "queued") ? 8000 : false),
   });
   const { data: drafts = [] } = useQuery({
     queryKey: ["email_drafts", "execution"],
-    queryFn: async () => (await must(sb().from("email_drafts").select("*").eq("status", "draft").order("created_at", { ascending: false }).limit(2000))) as Draft[],
+    queryFn: async () => (await selectAll((a, b) => sb().from("email_drafts").select("*").eq("status", "draft").order("created_at", { ascending: false }).order("id").range(a, b))) as Draft[],
     refetchInterval: runs.some((r) => r.status === "running") ? 8000 : false,
   });
 
   const { data: plans = [] } = useQuery({
     queryKey: ["action_plans", "execution"],
-    queryFn: async () => (await must(sb().from("action_plans").select("*").order("updated_at", { ascending: false }).limit(3000))) as Plan[],
+    queryFn: async () => (await selectAll((a, b) => sb().from("action_plans").select("*").order("updated_at", { ascending: false }).order("id").range(a, b))) as Plan[],
     refetchInterval: runs.some((r) => r.mode === "propose" && (r.status === "running" || r.status === "queued")) ? 8000 : false,
   });
   const planOf = (id: string) => plans.find((p) => p.action_id === id);

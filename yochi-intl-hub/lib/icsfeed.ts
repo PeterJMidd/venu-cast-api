@@ -1,6 +1,7 @@
 // Outlook calendar subscriptions (server only): build an iCalendar (RFC 5545) feed for one person.
 import { createHash, randomBytes } from "node:crypto";
 import type { sbAdmin } from "./supabase/server";
+import { selectAll } from "./pages";
 
 type Db = ReturnType<typeof sbAdmin>;
 const DAY = 86400_000;
@@ -60,12 +61,14 @@ export async function feedFor(db: Db, token: string) {
   const from = new Date(Date.now() - 60 * DAY).toISOString().slice(0, 10);
   const to = new Date(Date.now() + 400 * DAY).toISOString().slice(0, 10);
 
-  const { data: tasks } = await db.from("actions").select("id,title,market_id,due_date,status,risk,risk_note,risk_next_step,assignee_id")
-    .eq("assignee_id", me.id).not("status", "in", "(done,cancelled)").not("due_date", "is", null).gte("due_date", from).lte("due_date", to).limit(1000);
-  let evq = db.from("events").select("id,title,kind,market_id,starts_on,status,action_id,obligation_id,notes,obligations(owner_id)")
-    .gte("starts_on", from).lte("starts_on", to).limit(3000);
-  if (feed.scope === "mine") evq = evq.eq("kind", "deadline");
-  const { data: events } = await evq;
+  const tasks = await selectAll((a, b) => db.from("actions").select("id,title,market_id,due_date,status,risk,risk_note,risk_next_step,assignee_id")
+    .eq("assignee_id", me.id).not("status", "in", "(done,cancelled)").not("due_date", "is", null).gte("due_date", from).lte("due_date", to).order("id").range(a, b));
+  const events = await selectAll((a, b) => {   // ~15 months of deadlines and meetings: can pass the 1,000-row cap
+    let evq = db.from("events").select("id,title,kind,market_id,starts_on,status,action_id,obligation_id,notes,obligations(owner_id)")
+      .gte("starts_on", from).lte("starts_on", to);
+    if (feed.scope === "mine") evq = evq.eq("kind", "deadline");
+    return evq.order("id").range(a, b);
+  });
   const myTaskIds = new Set((tasks ?? []).map((t) => t.id));
   const items: FeedItem[] = [];
   for (const t of tasks ?? []) {

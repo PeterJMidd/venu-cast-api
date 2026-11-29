@@ -11,6 +11,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
+import { selectAll } from "./pages";
 
 type Db = ReturnType<typeof sbAdmin>;
 export const SCOPES = ["plans", "drafts", "email_triage", "documents", "compliance", "general"] as const;
@@ -234,7 +235,7 @@ export async function learningTrend(db: Db) {
     db.from("proposals").select("status,decided_at").in("status", ["approved", "dismissed"]).gte("decided_at", from),
     db.from("email_drafts").select("status,decided_at").in("status", ["used", "discarded"]).gte("decided_at", from),
     db.from("action_plans").select("source,created_at").gte("created_at", from),
-    db.from("source_reviews").select("findings").gte("created_at", new Date(Date.now() - 100 * 86400_000).toISOString()).limit(1000),
+    selectAll((a, b) => db.from("source_reviews").select("findings").gte("created_at", new Date(Date.now() - 100 * 86400_000).toISOString()).order("id").range(a, b)).then((data) => ({ data })),
     db.from("obligation_verifications").select("findings").gte("created_at", new Date(Date.now() - 100 * 86400_000).toISOString()).limit(300),
   ]);
   const week = (iso: string) => { const d = new Date(iso); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };

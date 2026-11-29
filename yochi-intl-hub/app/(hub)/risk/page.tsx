@@ -9,6 +9,7 @@ import { differenceInCalendarDays, format, parseISO } from "date-fns";
 import { sb } from "@/lib/supabase/client";
 import { must, useInvalidate, useMarkets, useMe, useProfiles } from "@/lib/hooks";
 import { Empty, Section } from "@/components/ui";
+import { selectAll } from "@/lib/pages";
 
 type R = { id: string; title: string; due_date: string; market_id: string | null; assignee_id: string | null; assignee_text: string | null; priority: string;
   risk: "on_track" | "at_risk" | "late" | null; risk_note: string | null; risk_next_step: string | null; risk_checked_at: string | null; risk_since: string | null };
@@ -20,9 +21,9 @@ export default function RiskPage() {
   const invalidate = useInvalidate();
   const { data: rows = [], isLoading } = useQuery({
     queryKey: ["actions", "risk"],
-    queryFn: async () => (await must(sb().from("actions")
+    queryFn: async () => (await selectAll((a, b) => sb().from("actions")
       .select("id,title,due_date,market_id,assignee_id,assignee_text,priority,risk,risk_note,risk_next_step,risk_checked_at,risk_since")
-      .not("status", "in", "(done,cancelled)").not("risk", "is", null).order("due_date").limit(1000))) as R[],
+      .not("status", "in", "(done,cancelled)").not("risk", "is", null).order("due_date").order("id").range(a, b))) as R[],
   });
   const [mine, setMine] = useState(false);
   const [owner, setOwner] = useState("");

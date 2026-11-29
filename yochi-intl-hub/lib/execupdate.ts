@@ -10,6 +10,7 @@ import { esc, sendMail, wrap } from "./mail";
 import { summariseDecisions } from "./decisioncount";
 import { snapshotMetrics, weekOnWeek } from "./metrics";
 import { checkHealth } from "./health";
+import { selectAll } from "./pages";
 
 type Db = ReturnType<typeof sbAdmin>;
 const DAY = 86400_000;
@@ -26,7 +27,7 @@ export async function gatherExec(db: Db) {
     db.from("profiles").select("id,full_name").eq("is_active", true),
     db.from("actions").select("title,market_id,assignee_id,due_date,source,requested_by").gte("created_at", since),
     db.from("actions").select("title,market_id,assignee_id").eq("status", "done").gte("completed_at", since),
-    db.from("actions").select("title,market_id,assignee_id,due_date,priority,status").not("status", "in", "(done,cancelled)").limit(3000),
+    selectAll((a, b) => db.from("actions").select("title,market_id,assignee_id,due_date,priority,status").not("status", "in", "(done,cancelled)").order("id").range(a, b)).then((data) => ({ data })),
     db.from("events").select("title,market_id,starts_on").eq("kind", "deadline").in("status", ["open", "in_progress"]).lt("starts_on", today).order("starts_on"),
     db.from("events").select("title,market_id,filed_on").eq("status", "filed").gte("filed_on", melb(new Date(now - DAY))),
     db.from("fee_invoices").select("invoice_number,market_id,currency,outstanding,days_late,interest_accrued").gt("outstanding", 0).gt("days_late", 0).order("days_late", { ascending: false }),
@@ -47,7 +48,7 @@ export async function gatherExec(db: Db) {
   const { data: hubClosed } = await db.from("completion_checks").select("evidence,actions(title)").eq("status", "auto_closed").gte("created_at", since).limit(20);
   const { count: looksDone } = await db.from("completion_checks").select("id", { count: "exact", head: true }).eq("status", "pending");
   const { data: waits } = await db.from("waits").select("party_type,party_name,waiting_for,since,chases,status,actions(title)").neq("status", "resolved").order("since").limit(200);
-  const { data: outbox } = await db.from("email_drafts").select("kind,created_at").eq("status", "draft").limit(1000);
+  const { data: outbox } = await selectAll((a, b) => db.from("email_drafts").select("kind,created_at").eq("status", "draft").order("id").range(a, b)).then((data) => ({ data }));
   const { data: risky } = await db.from("actions").select("title,market_id,assignee_id,due_date,risk,risk_note,risk_next_step,risk_since").in("risk", ["at_risk", "late"]).not("status", "in", "(done,cancelled)").order("due_date").limit(200);
   const { data: learned } = await db.from("learned_rules").select("rule,scope").eq("source", "learned").eq("status", "active").gte("created_at", since).limit(10);
   const count = <T,>(rows: T[] | null, key: (r: T) => string) => (rows ?? []).reduce<Record<string, number>>((a, r) => { const k = key(r); a[k] = (a[k] ?? 0) + 1; return a; }, {});

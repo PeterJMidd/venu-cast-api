@@ -1,6 +1,7 @@
 // Progress trends. computeMetrics is pure (tested); snapshotMetrics (server only) stores today's numbers for the
 // whole business and per market in intl.daily_metrics.
 import type { sbAdmin } from "./supabase/server";
+import { selectAll } from "./pages";
 
 type Db = ReturnType<typeof sbAdmin>;
 const DAY = 86400_000;
@@ -48,12 +49,12 @@ export function computeMetrics(today: string, d: { actions: A[]; waits: Keyed[];
 export async function snapshotMetrics(db: Db) {
   const today = melb();
   const [{ data: actions }, { data: waits }, { data: proposals }, { data: drafts }, { data: filings }, { data: money }] = await Promise.all([
-    db.from("actions").select("market_id,status,due_date,risk,assignee_id,created_at,completed_at").limit(5000),
-    db.from("waits").select("actions(market_id)").neq("status", "resolved").limit(2000),
-    db.from("proposals").select("market_id").eq("status", "pending").limit(3000),
-    db.from("email_drafts").select("actions(market_id)").eq("status", "draft").limit(3000),
-    db.from("events").select("market_id").eq("kind", "deadline").in("status", ["open", "in_progress"]).lt("starts_on", today).limit(3000),
-    db.from("fee_invoices").select("market_id").gt("outstanding", 0).gt("days_late", 0).limit(3000),
+    selectAll((a, b) => db.from("actions").select("market_id,status,due_date,risk,assignee_id,created_at,completed_at").order("id").range(a, b)).then((data) => ({ data })),
+    selectAll((a, b) => db.from("waits").select("actions(market_id)").neq("status", "resolved").order("id").range(a, b)).then((data) => ({ data })),
+    selectAll((a, b) => db.from("proposals").select("market_id").eq("status", "pending").order("id").range(a, b)).then((data) => ({ data })),
+    selectAll((a, b) => db.from("email_drafts").select("actions(market_id)").eq("status", "draft").order("id").range(a, b)).then((data) => ({ data })),
+    selectAll((a, b) => db.from("events").select("market_id").eq("kind", "deadline").in("status", ["open", "in_progress"]).lt("starts_on", today).order("id").range(a, b)).then((data) => ({ data })),
+    selectAll((a, b) => db.from("fee_invoices").select("market_id").gt("outstanding", 0).gt("days_late", 0).order("invoice_number").range(a, b)).then((data) => ({ data })),
   ]);
   const viaAction = (rows: unknown[] | null) => ((rows ?? []) as { actions: { market_id: string | null } | null }[]).map((r) => ({ market_id: r.actions?.market_id ?? null }));
   const m = computeMetrics(today, { actions: (actions ?? []) as A[], waits: viaAction(waits), proposals: proposals ?? [], drafts: viaAction(drafts), filings: filings ?? [], money: money ?? [] });
