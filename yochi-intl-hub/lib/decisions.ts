@@ -32,7 +32,7 @@ export function useDecisions(enabled = true) {
     enabled,
     queryFn: async (): Promise<Decision[]> => {
       const s = sb();
-      const [ov, fv, lt, ev, wht, props, mk, ct, srcs, done, firmsugg, merges, tidy] = await Promise.all([
+      const [ov, fv, lt, ev, wht, props, mk, ct, srcs, done, xnames, firmsugg, merges, tidy] = await Promise.all([
         must(s.from("obligation_verifications").select("id,market_id,created_at,status,findings").eq("status", "done")),
         must(s.from("fee_verifications").select("id,market_id,created_at,status,findings,document_title,executed").eq("status", "done")),
         must(s.from("late_payment_terms").select("market_id,rate_basis,rate_pct,clause_ref").eq("status", "proposed")),
@@ -45,6 +45,7 @@ export function useDecisions(enabled = true) {
         // tasks the evidence says are finished: waiting for a yes, or closed by the Hub in the last 3 days (to glance at / reopen)
         must(s.from("completion_checks").select("id,status,confidence,evidence,evidence_url,evidence_date,created_at,actions(id,title,market_id,due_date)")
           .or(`status.eq.pending,and(status.eq.auto_closed,created_at.gte.${new Date(Date.now() - 3 * 86400_000).toISOString()})`).limit(200)),
+        must(s.from("xero_name_suggestions").select("id,xero_name,spend,invoices,entities,reason,firms(name)").eq("status", "pending").limit(300)),
         must(s.from("firm_suggestions").select("id,domain,kind,name,category,country,handles,people,reason").eq("status", "pending").limit(200)),
         must(s.from("contact_merges").select("id,reason,keep:keep_id(full_name,organisation,email),drop:drop_id(full_name,organisation,email)").eq("status", "pending").limit(200)),
         must(s.from("hygiene_findings").select("id,kind,reason,due_date,stream,action_id,actions:action_id(title,market_id,due_date),keep:other_action_id(title),markets(name),profiles:assignee_id(full_name)").eq("status", "pending").limit(200)),
@@ -142,6 +143,11 @@ export function useDecisions(enabled = true) {
       }
       type P = { full_name: string; organisation: string | null; email: string | null } | null;
       const who = (p: P) => (p ? `${p.full_name}${p.organisation ? `, ${p.organisation}` : ""}${p.email ? ` <${p.email}>` : ""}` : "?");
+      for (const x of xnames as unknown as { id: string; xero_name: string; spend: number | null; invoices: number | null; entities: string | null; reason: string | null; firms: { name: string } | null }[])
+        out.push({ key: `xn:${x.id}`, type: "xero_name", group: "Xero supplier names", title: `${x.firms?.name ?? "?"}: bill as "${x.xero_name}"?`,
+          detail: [`${x.invoices ?? 0} invoices, AUD ${Math.round(Number(x.spend ?? 0)).toLocaleString()} since Jan 2025 (${x.entities ?? ""})`, x.reason].filter(Boolean).join(". "),
+          market_id: null, due: null, rank: 87, href: "/contacts",
+          inline: { api: "/api/admin/firms/xero", run_id: "", finding_id: x.id, accept: "Same firm", keep: "Not the same" } });
       for (const f of firmsugg as { id: string; domain: string; kind: string; name: string; category: string; country: string | null; handles: string | null; people: number; reason: string | null }[])
         out.push({ key: `fs:${f.id}`, type: "firm", group: "Suggested firms",
           title: f.kind === "add_domain" ? `Add ${f.domain} to ${f.name}` : `New firm: ${f.name} (${f.category}${f.country ? `, ${f.country}` : ""})`,

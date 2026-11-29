@@ -375,3 +375,13 @@ test("suggested firms: only unlinked people with a firm-like domain", () => {
   assert.deepEqual([...m.keys()], ["nab.com.au"]);
   assert.equal(m.get("nab.com.au")!.length, 2);
 });
+
+import { candidateFor, tokensFor } from "../lib/xeromatch";
+test("xero supplier matching: distinctive tokens, whole-word short tokens", () => {
+  const nab = tokensFor("National Australia Bank", ["nab.com.au"]);
+  assert.ok(nab.includes("nab") && nab.includes("national") && !nab.includes("bank"));
+  assert.equal(candidateFor(nab, "NAB"), true);
+  assert.equal(candidateFor(nab, "Kebab Shop"), false);   // "nab" only as a whole word
+  assert.equal(candidateFor(tokensFor("ZICO IP", ["zicoip.com"]), "ZICO Intellectual Property Sdn Bhd"), true);
+  assert.equal(candidateFor(tokensFor("Wellers Accountants"), "Wellers Accountants LLP"), true);
+});
