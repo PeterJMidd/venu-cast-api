@@ -399,3 +399,16 @@ test("asana routing: keyword > market prefix > stream > default", () => {
   assert.equal(pickProject({ title: "WHT on royalties", stream: "tax", market_code: "UK" }, ps)!.gid, "tax");
   assert.equal(pickProject({ title: "Discover options", stream: null, market_code: "SEAFOOD" }, ps)!.gid, "tax");   // SEAFOOD is not SEA
 });
+
+import { jobStatus, nestedErrors } from "../lib/health";
+test("health: job cadence, failures in a row, nested errors", () => {
+  const now = Date.parse("2026-11-30T10:00:00Z");
+  const h = (finishMinAgo: number, extra: Record<string, unknown> = {}) => ({ cadence_min: 5, last_finish: new Date(now - finishMinAgo * 60000).toISOString(), last_ok: true, failures: 0, last_error: null, last_ok_at: null, ...extra });
+  assert.equal(jobStatus(h(3), now).status, "ok");
+  assert.equal(jobStatus(h(20), now).status, "fail");                     // 4 cycles missed
+  assert.equal(jobStatus(h(3, { last_ok: false, failures: 1, last_error: "x" }), now).status, "warn");
+  assert.equal(jobStatus(h(3, { last_ok: false, failures: 2, last_error: "x" }), now).status, "fail");
+  assert.equal(jobStatus({ ...h(20 * 60), cadence_min: 1440 }, now).status, "ok");   // daily job, 20 h ago
+  assert.equal(jobStatus(null, now).status, "warn");
+  assert.deepEqual(nestedErrors({ ran: 2, risk: { error: "timeout" }, done: null }), ["risk: timeout"]);
+});

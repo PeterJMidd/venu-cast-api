@@ -36,4 +36,37 @@ const since = new Date(Date.now() - 26 * 3600_000).toISOString();
   console.log("== EMAIL FEED: last drop file", lastDrop?.[0]?.created_at ?? "none", "| emails in last 26h", JSON.stringify(count(mail, (m) => `${m.mailbox}${m.relevance ? ":relevant" : ""}`)));
   console.log("== DECISIONS WAITING", dec.total, JSON.stringify(dec.groups));
   for (const u of dec.urgent.filter((x) => x.severity === "critical").slice(0, 10)) console.log(`  CRITICAL ${u.title}${u.act_by ? ` (act by ${u.act_by})` : ""}`);
+  // ---- added for intl-hub-51: the newer unattended work
+  const { checkHealth } = await import("../lib/health");
+  const { weekOnWeek } = await import("../lib/metrics");
+  const { loadGrid, overBy } = await import("../lib/workload");
+  const health = await checkHealth(db as never);
+  const bad = health.filter((c) => c.status !== "ok");
+  console.log(`== HEALTH: ${bad.length ? `${bad.length} to look at` : "everything running"}`);
+  for (const c of bad) console.log(`  ${c.status === "fail" ? "PROBLEM" : "check"} ${c.area} / ${c.name}: ${c.detail}`);
+
+  const [{ data: risky }, { data: people }, { data: open }, { data: lr }, { data: ro }, { count: dirty }] = await Promise.all([
+    db.from("actions").select("title,due_date,risk,risk_note,risk_next_step,risk_since,assignee_id").in("risk", ["at_risk", "late"]).not("status", "in", "(done,cancelled)").order("due_date").limit(300),
+    db.from("profiles").select("id,full_name,weekly_capacity").eq("is_active", true),
+    db.from("actions").select("assignee_id,due_date,risk").not("status", "in", "(done,cancelled)").limit(3000),
+    db.from("learning_runs").select("started_at,summary,signals,error").order("started_at", { ascending: false }).limit(1),
+    db.from("rec_outcomes").select("source,rec_confidence,agreed").gte("decided_at", new Date(Date.now() - 7 * 86400_000).toISOString()),
+    db.from("actions").select("id", { count: "exact", head: true }).eq("sync_dirty", true),
+  ]);
+  const who = (id: string | null) => people?.find((p) => p.id === id)?.full_name ?? "UNASSIGNED";
+  const fresh = (risky ?? []).filter((r) => r.risk_since && r.risk_since >= since);
+  console.log(`== DELIVERY RISK: ${(risky ?? []).filter((r) => r.risk === "late").length} late, ${(risky ?? []).filter((r) => r.risk === "at_risk").length} at risk; newly flagged in 26h: ${fresh.length}; at risk with no owner: ${(risky ?? []).filter((r) => !r.assignee_id).length}`);
+  for (const r of fresh.slice(0, 10)) console.log(`  NEW ${r.risk} ${r.due_date} ${r.title} (${who(r.assignee_id)})\n      why: ${String(r.risk_note).slice(0, 200)}\n      next: ${String(r.risk_next_step).slice(0, 160)}`);
+
+  const grid = loadGrid((open ?? []) as never, new Date().toLocaleDateString("en-CA", { timeZone: "Australia/Melbourne" }));
+  const over = (people ?? []).filter((p) => p.weekly_capacity != null && grid.get(p.id) && overBy(grid.get(p.id)!, p.weekly_capacity) > 0);
+  console.log("== WORKLOAD over capacity (next 21 days):", over.map((p) => `${p.full_name} +${overBy(grid.get(p.id)!, p.weekly_capacity!)}`).join(", ") || "nobody");
+
+  const wow = await weekOnWeek(db as never).catch(() => null);
+  console.log("== WEEK ON WEEK", wow ? Object.entries(wow).map(([k, v]) => `${k} ${v.now} (${v.change >= 0 ? "+" : ""}${v.change})`).join("; ") : "not available yet (history started 29 Nov 2026)");
+
+  const agreed = (ro ?? []).filter((r) => r.agreed).length;
+  console.log(`== RECOMMENDATIONS (7 days): ${(ro ?? []).length ? `${agreed}/${(ro ?? []).length} decisions matched the Hub (${Math.round((100 * agreed) / (ro ?? []).length)}%); high confidence ${(ro ?? []).filter((r) => r.rec_confidence === "high" && r.agreed).length}/${(ro ?? []).filter((r) => r.rec_confidence === "high").length}` : "no decisions on recommended items yet"}`);
+  console.log("== LEARNING last run", lr?.[0] ? `${lr[0].started_at.slice(0, 16)} ${lr[0].error ? `ERROR ${lr[0].error}` : String(lr[0].summary ?? "").slice(0, 240)}` : "none");
+  console.log("== ASANA tasks waiting to push:", dirty ?? 0);
 })();

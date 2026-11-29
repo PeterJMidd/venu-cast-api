@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { heartbeat } from "@/lib/health";
 import { cronOk } from "@/lib/auth";
 import { actionRow, esc, sendMail, wrap } from "@/lib/mail";
 import { sbAdmin } from "@/lib/supabase/server";
@@ -293,10 +294,12 @@ export async function GET(req: Request) {
       }
     }
     await db.from("sync_log").update({ finished_at: new Date().toISOString(), ok: true, stats }).eq("id", log!.id);
+    await heartbeat(db, "daily", { ok: true, stats });
     return NextResponse.json({ ok: true, stats });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     await db.from("sync_log").update({ finished_at: new Date().toISOString(), ok: false, error: msg, stats }).eq("id", log!.id);
+    await heartbeat(db, "daily", { ok: false, error: msg, stats });
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

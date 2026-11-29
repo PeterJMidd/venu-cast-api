@@ -9,6 +9,7 @@ import type { sbAdmin } from "./supabase/server";
 import { esc, sendMail, wrap } from "./mail";
 import { summariseDecisions } from "./decisioncount";
 import { snapshotMetrics, weekOnWeek } from "./metrics";
+import { checkHealth } from "./health";
 
 type Db = ReturnType<typeof sbAdmin>;
 const DAY = 86400_000;
@@ -42,6 +43,7 @@ export async function gatherExec(db: Db) {
   const dec = await summariseDecisions(db);
   await snapshotMetrics(db).catch(() => 0);   // so the comparison uses this morning's numbers
   const wow = await weekOnWeek(db).catch(() => null);
+  const health = (await checkHealth(db).catch(() => [])).filter((c) => c.status !== "ok");
   const { data: hubClosed } = await db.from("completion_checks").select("evidence,actions(title)").eq("status", "auto_closed").gte("created_at", since).limit(20);
   const { count: looksDone } = await db.from("completion_checks").select("id", { count: "exact", head: true }).eq("status", "pending");
   const { data: waits } = await db.from("waits").select("party_type,party_name,waiting_for,since,chases,status,actions(title)").neq("status", "resolved").order("since").limit(200);
@@ -76,6 +78,7 @@ export async function gatherExec(db: Db) {
         longest_external: w.filter((x) => x.party_type === "external" && x.status !== "escalate").slice(0, 5).map(row), internal: w.filter((x) => x.party_type === "internal").map(row) }; })(),
     closed_by_hub_on_evidence: ((hubClosed ?? []) as unknown as { evidence: string; actions: { title: string } | null }[]).map((c) => ({ task: c.actions?.title, evidence: c.evidence.slice(0, 200) })),
     tasks_that_look_done_awaiting_a_yes: looksDone ?? 0,
+    hub_health_problems: health.length ? health.map((c) => `${c.status === "fail" ? "PROBLEM" : "check"}: ${c.name} - ${c.detail}`) : "none - every scheduled job and queue is running",
     week_on_week: wow ?? "not available yet (history started 29 Nov 2026)",
     delivery_risk: { late: (risky ?? []).filter((r) => r.risk === "late").length, at_risk: (risky ?? []).filter((r) => r.risk === "at_risk").length,
       newly_flagged: (risky ?? []).filter((r) => r.risk_since && r.risk_since >= since).map((r) => ({ title: r.title, market: mk(r.market_id), owner: who(r.assignee_id), due: r.due_date, risk: r.risk, why: r.risk_note, next_step: r.risk_next_step })),
