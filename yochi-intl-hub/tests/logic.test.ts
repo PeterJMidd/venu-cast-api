@@ -483,3 +483,29 @@ test("selectAll pages until a short page; selectInAll pages each id chunk", asyn
   assert.equal(got.length, 400 * perId * 3);
   await assert.rejects(selectAll(() => Promise.resolve({ data: null, error: { message: "boom" } })), /boom/);
 });
+
+// ---- failed database calls are recorded (lib/dberrors.ts) ----
+import { restTarget, shouldRecord, firstInWindow, summariseErrors, describe as describeErr } from "../lib/dberrors";
+
+test("db errors: which calls are recorded", () => {
+  assert.equal(restTarget("https://x.supabase.co/rest/v1/actions?select=id&status=eq.open"), "actions");
+  assert.equal(restTarget("https://x.supabase.co/rest/v1/rpc/generate_events"), "rpc/generate_events");
+  assert.equal(restTarget("https://x.supabase.co/auth/v1/user"), null);
+  assert.equal(shouldRecord("actions", 400, "42703"), true);
+  assert.equal(shouldRecord("actions", 406, "PGRST116"), false);   // .single() with no row
+  assert.equal(shouldRecord("db_errors", 500, null), false);       // never records itself
+  assert.equal(shouldRecord("actions", 200, null), false);
+  assert.equal(firstInWindow("k1", 0), true);
+  assert.equal(firstInWindow("k1", 60_000), false);
+  assert.equal(firstInWindow("k1", 11 * 60_000), true);
+});
+
+test("db errors: Health groups them; unique-key clashes alone only warn", () => {
+  const e = (target: string, code: string, at = "2026-11-30T00:00:00Z") => ({ at, method: "POST", target, status: 409, code, message: `m ${code}` });
+  assert.equal(summariseErrors([]).status, "ok");
+  assert.equal(summariseErrors([e("email_items", "23505"), e("email_items", "23505")]).status, "warn");
+  const s = summariseErrors([e("a", "42703"), e("b", "42501"), e("c", "23502"), e("a", "42703")]);
+  assert.equal(s.status, "fail");
+  assert.equal(s.groups[0].n, 2);
+  assert.equal(describeErr(s.groups[0]), "write a (x2): m 42703");
+});

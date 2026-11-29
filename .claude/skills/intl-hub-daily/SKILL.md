@@ -24,6 +24,7 @@ Everything that changes data waits in **Decisions** for a person. This skill is 
    `py scripts/run-live.py scripts/daily-check.ts`
    Read the sections in this order:
    - **HEALTH** first. Any PROBLEM (a job late or failing twice, a queue stuck, the email feed silent for 2 days) leads the summary. "No run recorded yet" just after a deploy is normal.
+   - DATABASE ERRORS: failed database calls in the last day (table, kind of call, message). A new kind usually means a code bug (a renamed column, a missing grant) - name it in the summary with the table; repeated 23505 unique-key clashes on the email feed are a harmless race.
    - MORNING STEPS: each step's status, seconds and result. A failed step is also a HEALTH problem; it can be re-run from the Health page ("Run again") - say which in the summary, don't re-run it yourself. Steps still waiting before ~8:30am are normal.
    - JOBS / AGENT RUNS / PLANS REFRESHED (each flagged NO DELEGATION / NO DATES / no change note) / DOCUMENTS READ / EMAIL FEED.
    - DECISIONS WAITING (by group) and the CRITICAL list.

@@ -3,6 +3,7 @@
 // notifications) and the morning outputs that should exist (metrics snapshot, risk ratings).
 import type { sbAdmin } from "./supabase/server";
 import { dayStatus, stepLabel, type StepRow } from "./stepsplan";
+import { describe, summariseErrors, type DbError } from "./dberrors";
 
 type Db = ReturnType<typeof sbAdmin>;
 const MIN = 60_000;
@@ -98,6 +99,12 @@ export async function checkHealth(db: Db): Promise<Check[]> {
   const ds = dayStatus((stepRows ?? []) as StepRow[], today, melbHour);
   out.push({ area: "Morning outputs", name: "Morning steps", status: ds.status, detail: ds.detail });
   for (const f of ds.failed) out.push({ area: "Morning outputs", name: `Step failed: ${stepLabel(f.step)}`, status: "fail", detail: String(f.error ?? "failed").slice(0, 200) });
+
+  // failed database calls in the last day (recorded by the service-role client - lib/dberrors.ts)
+  const { data: dbe } = await db.from("db_errors").select("at,method,target,status,code,message").gte("at", iso(24 * 60 * MIN)).order("at", { ascending: false }).limit(1000);
+  const de = summariseErrors((dbe ?? []) as DbError[]);
+  out.push({ area: "Database", name: "Failed database calls (24 h)", status: de.status,
+    detail: de.groups.length ? de.groups.slice(0, 4).map(describe).join(" | ") + (de.groups.length > 4 ? ` | and ${de.groups.length - 4} more` : "") : "None" });
 
   // the email feed: a weekday with no new email for a day usually means the Power Automate flow has stopped
   const { data: lastMail } = await db.from("email_items").select("created_at").order("created_at", { ascending: false }).limit(1).maybeSingle();
