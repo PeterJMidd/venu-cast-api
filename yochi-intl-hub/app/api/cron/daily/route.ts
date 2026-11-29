@@ -19,6 +19,7 @@ import { chaseWaits } from "@/lib/waits";
 import { expireDrafts } from "@/lib/outbox";
 import { findTidyUps } from "@/lib/hygiene";
 import { mergeProposals } from "@/lib/proposalmerge";
+import { triageProposals } from "@/lib/proposaltriage";
 import { buildPack } from "@/lib/pnl";
 import { generateBriefing, mondayOf } from "@/lib/briefing";
 import { buildGroupReview, buildMarketReview, reviewableMarkets } from "@/lib/review";
@@ -179,6 +180,8 @@ export async function GET(req: Request) {
     try {
       const pm = await mergeProposals(db);
       (stats as Record<string, number>).proposals_folded = pm.into_proposal + pm.into_task;
+      // then flag the ones later email shows were already dealt with (flags only - a person clears them)
+      (stats as Record<string, number>).proposals_resolved_flag = (await triageProposals(db, { limit: 60 })).resolved;
     } catch (e) {
       console.error("[daily] proposal merge", e instanceof Error ? e.message : e);
     }
