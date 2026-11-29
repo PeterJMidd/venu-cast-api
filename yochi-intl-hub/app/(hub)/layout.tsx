@@ -49,7 +49,8 @@ export default function HubLayout({ children }: { children: React.ReactNode }) {
   const { data: me } = useMe();
   const [open, setOpen] = useState(false);
   const [more, setMore] = useState(false);
-  const nav = me?.role === "admin" ? [...NAV, ...ADMIN_NAV] : NAV;
+  // "How the Hub works" closes the menu for everyone
+  const nav = [...(me?.role === "admin" ? [...NAV, ...ADMIN_NAV] : NAV), { href: "/how-it-works", label: "How the Hub works" }];
   const primary = PRIMARY.map((h) => nav.find((n) => n.href === h)).filter((n): n is (typeof nav)[number] => !!n);
   const rest = nav.filter((n) => !PRIMARY.includes(n.href));
   const { data: decisions = [] } = useDecisions(me?.role === "admin");

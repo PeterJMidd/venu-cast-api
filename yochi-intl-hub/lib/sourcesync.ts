@@ -9,6 +9,7 @@ import { recordOutcome } from "./recoutcome";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 import { rulesFor } from "./learning";
 import type { sbAdmin } from "./supabase/server";
 import { graphToken } from "./mail";
@@ -133,10 +134,37 @@ async function workbookText(buf: Buffer) {
   return parts.join("\n\n").slice(0, 180000);
 }
 
+// Word / PowerPoint text straight from the file (used when SharePoint's convert-to-PDF refuses, e.g. 406 on some templates)
+export function xmlText(xml: string, para: RegExp) {
+  return xml.replace(para, "\n").replace(/<w:tab\/>/g, "\t").replace(/<[^>]+>/g, "")
+    .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+    .replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+async function officeText(buf: Buffer, name: string) {
+  const zip = await JSZip.loadAsync(buf);
+  if (/\.docx$/i.test(name)) {
+    const parts = Object.keys(zip.files).filter((f) => /^word\/(document|header\d*|footer\d*|footnotes)\.xml$/.test(f)).sort((a, b) => (a === "word/document.xml" ? -1 : b === "word/document.xml" ? 1 : 0));
+    const texts = await Promise.all(parts.map(async (f) => xmlText(await zip.file(f)!.async("string"), /<\/w:p>/g)));
+    return texts.filter(Boolean).join("\n\n").slice(0, 180000);
+  }
+  const slides = Object.keys(zip.files).filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f)).sort((a, b) => Number(/\d+/.exec(a)![0]) - Number(/\d+/.exec(b)![0]));
+  const texts = await Promise.all(slides.map(async (f, i) => `=== SLIDE ${i + 1} ===\n${xmlText(await zip.file(f)!.async("string"), /<\/a:p>/g)}`));
+  return texts.join("\n\n").slice(0, 180000);
+}
+
 async function readFile(driveId: string, itemId: string, name: string) {
   const token = await graphToken();
   const isPdf = /\.pdf$/i.test(name), isXlsx = /\.xlsx$/i.test(name), isText = /\.(txt|csv|md)$/i.test(name);
+  const isOffice = /\.(docx|pptx)$/i.test(name);
   const r = await fetch(`${GRAPH}/drives/${driveId}/items/${itemId}/content${isPdf || isXlsx || isText ? "" : "?format=pdf"}`, { headers: { authorization: `Bearer ${token}` }, cache: "no-store" });
+  if (!r.ok && isOffice) {
+    // conversion refused: read the Word / PowerPoint file itself
+    const raw = await fetch(`${GRAPH}/drives/${driveId}/items/${itemId}/content`, { headers: { authorization: `Bearer ${token}` }, cache: "no-store" });
+    if (!raw.ok) throw new Error(`Download failed (${raw.status})`);
+    const rb = Buffer.from(await raw.arrayBuffer());
+    if (rb.length > MAX_BYTES) throw new Error(`Too large to read (${Math.round(rb.length / 1e6)} MB)`);
+    return { text: await officeText(rb, name) };
+  }
   if (!r.ok) throw new Error(`Download failed (${r.status})`);
   const buf = Buffer.from(await r.arrayBuffer());
   if (buf.length > MAX_BYTES) throw new Error(`Too large to read (${Math.round(buf.length / 1e6)} MB)`);
@@ -230,7 +258,7 @@ ${content.text}` }],
     return { findings: findings.length, relevant: x.relevant };
   } catch (e) {
     const msg = e instanceof Anthropic.APIError ? `AI service error ${e.status}: ${e.message}` : e instanceof Error ? e.message : String(e);
-    await db.from("source_files").update({ review_status: "failed", error: msg.slice(0, 500) }).eq("item_id", itemId);
+    await db.from("source_files").update({ review_status: /^Too large to read/.test(msg) ? "skipped" : "failed", error: msg.slice(0, 500) }).eq("item_id", itemId);
     return null;
   }
 }
