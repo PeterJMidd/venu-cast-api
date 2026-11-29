@@ -21,7 +21,7 @@ import { runLearning } from "@/lib/learning";
 import { chaseWaits } from "@/lib/waits";
 import { expireDrafts } from "@/lib/outbox";
 import { findTidyUps } from "@/lib/hygiene";
-import { proposeRebalance } from "@/lib/workload";
+import { proposeOwners, proposeRebalance } from "@/lib/workload";
 import { foldFindings } from "@/lib/docfold";
 import { recommendChecks, recommendContacts, recommendFindings } from "@/lib/recommend";
 import { mergeProposals } from "@/lib/proposalmerge";
@@ -184,6 +184,7 @@ export async function GET(req: Request) {
       (stats as Record<string, number>).tidy_ups = (await findTidyUps(db)).proposed;
       // then workload: overloaded people's tasks moved / re-dated, placeholder owners replaced (proposals only)
       (stats as Record<string, number>).workload_moves = (await proposeRebalance(db)).proposed;
+      (stats as Record<string, number>).owners_proposed = (await proposeOwners(db)).proposed;
     } catch (e) {
       console.error("[daily] tidy-ups", e instanceof Error ? e.message : e);
     }
