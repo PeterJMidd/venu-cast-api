@@ -5,7 +5,7 @@ import type { sbAdmin } from "./supabase/server";
 type Db = ReturnType<typeof sbAdmin>;
 type Rec = { action?: string; confidence?: string; reason?: string } | null | undefined;
 
-export async function recordOutcome(db: Db, o: { source: "document" | "compliance" | "urgent" | "fee" | "contact"; item_ref: string; market_id: string | null;
+export async function recordOutcome(db: Db, o: { source: "document" | "compliance" | "urgent" | "fee" | "contact" | "proposal"; item_ref: string; market_id: string | null;
   title: string; rec: Rec; decision: "accept" | "keep"; who: string }) {
   if (!o.rec?.action || !["accept", "keep"].includes(o.rec.action)) return;
   const { error } = await db.from("rec_outcomes").insert({ source: o.source, item_ref: o.item_ref, market_id: o.market_id, title: o.title.slice(0, 300),

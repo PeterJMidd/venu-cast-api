@@ -5,6 +5,7 @@
 // suggested filing copies and WHT certificates, email proposals, suggested
 // markets and contacts. Sorted by urgency.
 import { useQuery } from "@tanstack/react-query";
+import { proposalRec } from "./decisions-rec";
 import { sb } from "@/lib/supabase/client";
 import { must } from "@/lib/hooks";
 import { isFeeNoise } from "@/lib/feenoise";
@@ -38,7 +39,7 @@ export function useDecisions(enabled = true) {
         must(s.from("late_payment_terms").select("market_id,rate_basis,rate_pct,clause_ref").eq("status", "proposed")),
         must(s.from("events").select("id,market_id,title,starts_on,suggestion").not("suggestion", "is", null).is("document_id", null).limit(200)),
         must(s.from("wht_items").select("org,credit_note,market_id,suggestion,certificate_status").not("suggestion", "is", null).neq("certificate_status", "received").limit(200)),
-        must(s.from("proposals").select("id,market_id,title,reason,suggested_due,priority").eq("status", "pending").limit(300)),
+        must(s.from("proposals").select("id,market_id,title,reason,suggested_due,priority,triage,triage_note,triage_email_id").eq("status", "pending").limit(600)),
         must(s.from("markets").select("id,name").eq("confirmed", false)),
         must(s.from("contacts").select("id,full_name,organisation,email,role_title,notes,rec,contact_markets(market_id)").eq("approved", false).limit(300)),
         must(s.from("source_reviews").select("id,market_id,file_name,findings,created_at").order("created_at", { ascending: false }).limit(500)),
@@ -95,9 +96,10 @@ export function useDecisions(enabled = true) {
       for (const w of wht as { org: number; credit_note: string; market_id: string | null; suggestion: { title?: string; confidence?: string } }[])
         out.push({ key: `wht:${w.org}:${w.credit_note}`, type: "wht", group: "WHT certificates found", title: `Possible WHT certificate: ${w.suggestion.title ?? ""}`, detail: `${w.suggestion.confidence ?? "?"} confidence`,
           market_id: w.market_id, due: null, rank: 65, href: "/fees" });
-      for (const p of props as { id: string; market_id: string | null; title: string; reason: string | null; suggested_due: string | null; priority: string }[])
+      for (const p of props as { id: string; market_id: string | null; title: string; reason: string | null; suggested_due: string | null; priority: string; triage: string | null; triage_note: string | null; triage_email_id: string | null }[])
         out.push({ key: `pr:${p.id}`, type: "proposal", group: "Tasks proposed from email", title: p.title, detail: p.reason, market_id: p.market_id, due: p.suggested_due,
-          rank: p.priority === "high" || p.priority === "urgent" ? 25 : 55, href: "/inbox" });
+          rank: p.priority === "high" || p.priority === "urgent" ? 25 : 55, href: "/inbox", rec: proposalRec(p),
+          inline: { api: "/api/admin/proposals/decide", run_id: "", finding_id: p.id, accept: "Create task", keep: p.triage === "resolved" ? "Already dealt with" : "Dismiss" } });
       for (const m of mk as { id: string; name: string }[])
         out.push({ key: `mk:${m.id}`, type: "market", group: "Suggested markets", title: `New market mentioned in email: ${m.name}`, detail: null, market_id: null, due: null, rank: 80, href: "/admin" });
       for (const c of ct as { id: string; full_name: string; organisation: string | null; email: string | null; role_title: string | null; notes: string | null; rec: Decision["rec"]; contact_markets: { market_id: string }[] }[])

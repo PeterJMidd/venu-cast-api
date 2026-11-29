@@ -412,3 +412,11 @@ test("health: job cadence, failures in a row, nested errors", () => {
   assert.equal(jobStatus(null, now).status, "warn");
   assert.deepEqual(nestedErrors({ ran: 2, risk: { error: "timeout" }, done: null }), ["risk: timeout"]);
 });
+
+import { proposalRec } from "../lib/decisions-rec";
+test("email proposal recommendation comes from the stale check", () => {
+  assert.equal(proposalRec({ triage: "resolved", triage_note: "done", triage_email_id: "e1" })!.confidence, "high");
+  assert.equal(proposalRec({ triage: "resolved", triage_note: "done", triage_email_id: null })!.confidence, "medium");
+  assert.equal(proposalRec({ triage: "current", triage_note: "open", triage_email_id: null })!.action, "accept");
+  assert.equal(proposalRec({ triage: "unclear", triage_note: null, triage_email_id: null }), null);
+});
