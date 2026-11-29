@@ -19,7 +19,7 @@ export async function GET(req: Request) {
   if (market !== "ALL" && allowed && !allowed.has(market)) return NextResponse.json({ error: "Not allowed" }, { status: 403 });
   const weeks = new Map<string, number>();
   for (let from = 0; ; from += 1000) {
-    let q = db.from("email_items").select("received_at").not("relevance", "is", null).not("received_at", "is", null).order("received_at").range(from, from + 999);
+    let q = db.from("email_items").select("received_at").gt("relevance", 0).not("received_at", "is", null).order("received_at").range(from, from + 999);
     if (market !== "ALL") q = q.eq("market_id", market);
     const { data, error } = await q;
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });

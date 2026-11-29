@@ -45,9 +45,8 @@ Seed data: 18 markets (from the 1.International Confidential folder guide), a 39
   - Every file processed is recorded in `intl.email_drop_files`. The Hub cannot delete files from the folder; clear it occasionally if it grows.
 - **Nothing is ever sent by the Hub.** The task agent saves drafts only, and Open in Outlook opens a pre-filled message for a person to send.
 
-## Still to build
-- **Phase 2:** morning email scan of peterm@ + finance@ → suggested actions in the Email inbox, new-market detection, contact suggestions from signatures; documents uploaded in the Hub filed into the matching `1.International Confidential` folder.
-- **Phase 3:** Ask the Hub research engine (Hub data + data lake + SharePoint index + email summaries + web), playbook auto-updates, and the monthly check of royalties, fees and recharges against Xero invoices.
+## Since Phase 1
+Everything above is built and much more (email history, documents, compliance and fee checks, risk, workload, Decisions with recommendations, Asana routing, Health). See **HANDOVER.md** for how it all fits together, and the in-app page **How the Hub works**.
 
 ## Local development
 `npm install`, put real values in `.env.local`, then `npm run dev` (port 3200).

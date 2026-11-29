@@ -420,3 +420,9 @@ test("email proposal recommendation comes from the stale check", () => {
   assert.equal(proposalRec({ triage: "current", triage_note: "open", triage_email_id: null })!.action, "accept");
   assert.equal(proposalRec({ triage: "unclear", triage_note: null, triage_email_id: null }), null);
 });
+
+import { xmlText } from "../lib/sourcesync";
+test("Word fallback: paragraphs become lines, entities decoded", () => {
+  const xml = '<w:p><w:r><w:t>Clause 6.13 &amp; OA 1.23</w:t></w:r></w:p><w:p><w:r><w:t>Guarantee</w:t></w:r><w:tab/><w:r><w:t>capped</w:t></w:r></w:p>';
+  assert.equal(xmlText(xml, /<\/w:p>/g), "Clause 6.13 & OA 1.23\nGuarantee\tcapped");
+});
