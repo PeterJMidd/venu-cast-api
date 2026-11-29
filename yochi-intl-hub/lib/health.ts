@@ -101,7 +101,7 @@ export async function checkHealth(db: Db): Promise<Check[]> {
   for (const f of ds.failed) out.push({ area: "Morning outputs", name: `Step failed: ${stepLabel(f.step)}`, status: "fail", detail: String(f.error ?? "failed").slice(0, 200) });
 
   // failed database calls in the last day (recorded by the service-role client - lib/dberrors.ts)
-  const { data: dbe } = await db.from("db_errors").select("at,method,target,status,code,message").gte("at", iso(24 * 60 * MIN)).order("at", { ascending: false }).limit(1000);
+  const { data: dbe } = await db.from("db_errors").select("at,method,target,status,code,message,source,page").gte("at", iso(24 * 60 * MIN)).order("at", { ascending: false }).limit(1000);
   const de = summariseErrors((dbe ?? []) as DbError[]);
   out.push({ area: "Database", name: "Failed database calls (24 h)", status: de.status,
     detail: de.groups.length ? de.groups.slice(0, 4).map(describe).join(" | ") + (de.groups.length > 4 ? ` | and ${de.groups.length - 4} more` : "") : "None" });

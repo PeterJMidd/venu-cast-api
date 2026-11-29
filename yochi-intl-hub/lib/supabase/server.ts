@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
-import { recordIfFailed } from "../dberrors";
+import { jwtSub, recordIfFailed } from "../dberrors";
 
 // Server client acting AS the signed-in user (RLS applies).
 export function sbServer() {
@@ -11,6 +11,18 @@ export function sbServer() {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
       db: { schema: "intl" },
+      // record failed calls made for a signed-in person (RLS refusals, bad columns) - lib/dberrors.ts
+      global: {
+        fetch: async (input, init) => {
+          const res = await fetch(input, init);
+          const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+          if (!res.ok && key) {
+            const auth = new Headers(init?.headers).get("authorization");
+            await recordIfFailed(String(input instanceof Request ? input.url : input), init?.method ?? "GET", res, process.env.NEXT_PUBLIC_SUPABASE_URL!, key, { source: "server", user_id: jwtSub(auth) });
+          }
+          return res;
+        },
+      },
       cookies: {
         getAll: () => store.getAll(),
         setAll: (list) => {
