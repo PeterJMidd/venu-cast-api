@@ -138,7 +138,7 @@ ${me.full_name ?? ""}`;
   if (!actionId) {
     const { data: a } = await db.from("actions").insert({ title: `Chase ${i.invoice_number} (${amt(Number(i.outstanding))} overdue)${withInterest ? " + interest" : ""}`,
       description: i.interest_note ?? null, market_id: i.market_id, stream: "commercial", due_date: new Date(Date.now() + 7 * DAY).toISOString().slice(0, 10),
-      assignee_id: me.id, source: "system", created_by: me.id }).select("id").single();
+      assignee_id: me.id, source: "system", created_by: me.id, sync_dirty: true }).select("id").single();
     actionId = a?.id ?? null;
     if (actionId) await db.from("fee_invoices").update({ chase_action_id: actionId }).eq("invoice_number", i.invoice_number);
   }

@@ -385,3 +385,17 @@ test("xero supplier matching: distinctive tokens, whole-word short tokens", () =
   assert.equal(candidateFor(tokensFor("ZICO IP", ["zicoip.com"]), "ZICO Intellectual Property Sdn Bhd"), true);
   assert.equal(candidateFor(tokensFor("Wellers Accountants"), "Wellers Accountants LLP"), true);
 });
+
+import { pickProject } from "../lib/asana";
+test("asana routing: keyword > market prefix > stream > default", () => {
+  const P = (gid: string, o: Partial<{ push_new: boolean; route_keywords: string[]; route_markets: string[]; route_streams: string[] }>) =>
+    ({ gid, name: gid, push_new: false, route_keywords: [], route_markets: [], route_streams: [], ...o });
+  const ps = [P("tax", { push_new: true }), P("sea", { route_markets: ["SEA"] }), P("jv", { route_streams: ["agreements"] }),
+    P("ins", { route_keywords: ["insurance", "d&o"] }), P("ent", { route_streams: ["statutory"] })];
+  assert.equal(pickProject({ title: "Florida D&O below the operating agreement", stream: "agreements", market_code: "US-FL" }, ps)!.gid, "ins");
+  assert.equal(pickProject({ title: "Confirm share transfer", stream: "agreements", market_code: "SEA-TH" }, ps)!.gid, "sea");
+  assert.equal(pickProject({ title: "Sign the GCC MFA", stream: "agreements", market_code: "GCC" }, ps)!.gid, "jv");
+  assert.equal(pickProject({ title: "ACRA annual return", stream: "statutory", market_code: "SG" }, ps)!.gid, "ent");
+  assert.equal(pickProject({ title: "WHT on royalties", stream: "tax", market_code: "UK" }, ps)!.gid, "tax");
+  assert.equal(pickProject({ title: "Discover options", stream: null, market_code: "SEAFOOD" }, ps)!.gid, "tax");   // SEAFOOD is not SEA
+});

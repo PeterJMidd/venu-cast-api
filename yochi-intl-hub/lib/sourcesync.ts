@@ -275,7 +275,7 @@ export async function decideSource(db: Db, reviewId: string, findingId: string, 
       }
       case "action": {
         await db.from("actions").insert({ title: f.title.slice(0, 200), description: `${f.detail}\n\n${f.evidence ? `"${f.evidence}"\n\n` : ""}${src}`, market_id: rv.market_id,
-          due_date: due, priority: f.severity === "critical" ? "urgent" : f.severity === "high" ? "high" : "normal", source: "system", created_by: me.id });
+          due_date: due, priority: f.severity === "critical" ? "urgent" : f.severity === "high" ? "high" : "normal", source: "system", created_by: me.id, sync_dirty: true });
         result = "task created"; break;
       }
       case "issue": {
