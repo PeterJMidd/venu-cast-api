@@ -53,7 +53,7 @@ const since = new Date(Date.now() - 26 * 3600_000).toISOString();
   }
 
   // failed database calls recorded by the service-role client (lib/dberrors.ts) - the table, the call and the message
-  const { data: dbe } = await db.from("db_errors").select("at,method,target,status,code,message").gte("at", new Date(Date.now() - 24 * 3600_000).toISOString()).limit(1000);
+  const { data: dbe } = await db.from("db_errors").select("at,method,target,status,code,message,source,page").gte("at", new Date(Date.now() - 24 * 3600_000).toISOString()).limit(1000);
   const { summariseErrors, describe } = await import("../lib/dberrors");
   const dg = summariseErrors((dbe ?? []) as never).groups;
   console.log(`== DATABASE ERRORS (24 h): ${dg.length ? dg.length + " kinds" : "none"}`);

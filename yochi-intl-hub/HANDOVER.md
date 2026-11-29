@@ -39,7 +39,7 @@ The daily job runs at 7:30am in daylight saving and **6:30am in winter** (fixed 
 one request has an **800-second limit** and the AI steps together take longer: a step cut off by the limit is retried once, then
 marked failed; yesterday's unfinished steps are skipped (today's run redoes the work on fresher data). Health lists every step and
 has **Run again** for a failed or skipped one. The step list and order live in `lib/stepsplan.ts` (pure, tested). Every job writes a heartbeat
-(`intl.job_heartbeats`); **Health** (`/health`) shows late or failing jobs, stuck queues, a silent email feed and failed database calls, and the 7am update lists any problem. Most writes don't check their result, so the service-role client (`lib/supabase/server.ts`) passes every response through `lib/dberrors.ts`: a failed call is saved to `intl.db_errors` (table, kind of call and the database's message - never the values sent; once per 10 min per kind; `.single()` finding no row is not an error). Health warns on any in 24 h and fails on 3+ kinds (unique-key clashes, 23505, alone only warn).
+(`intl.job_heartbeats`); **Health** (`/health`) shows late or failing jobs, stuck queues, a silent email feed and failed database calls, and the 7am update lists any problem. Most writes don't check their result, so all three database clients pass failed responses through `lib/dberrors.ts` - the jobs' service-role client (source `job`), API routes acting as the signed-in person (`server`), and the pages (`browser`, reported to `POST /api/db-error`, which requires a signed-in Hub user, accepts only plain bounded fields, and takes at most 30 an hour per person): a failed call is saved to `intl.db_errors` with who and which page (table, kind of call and the database's message - never the values sent; once per 10 min per kind; `.single()` finding no row is not an error). Health warns on any in 24 h and fails on 3+ kinds (unique-key clashes, 23505, alone only warn).
 A Claude skill (`.claude/skills/intl-hub-daily`, scheduled weekday mornings on Peter's PC) is the operator on top:
 health check, missed-email catch-up, risk sanity check and plan guidance notes.
 
@@ -68,7 +68,7 @@ health check, missed-email catch-up, risk sanity check and plan guidance notes.
 - `intl.audit_log` records changes; decisions record who and when.
 
 ## Changing and deploying
-- Migrations: `supabase/migrations/NNN_*.sql` (057 so far); apply with
+- Migrations: `supabase/migrations/NNN_*.sql` (058 so far); apply with
   `npx supabase db push --remote -p "<SUPABASE_DB_PASSWORD from .env.local>" --yes`. **Grant new tables to service_role** or inserts silently return null.
 - Tests: `npm test` (pure logic in `tests/logic.test.ts`). Types: `npx tsc --noEmit`.
 - Deploy: `npx --yes vercel@latest deploy --prod --yes --scope peterjmidds-projects`, check with `vercel ls`.

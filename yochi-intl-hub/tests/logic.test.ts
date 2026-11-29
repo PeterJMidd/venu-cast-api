@@ -509,3 +509,20 @@ test("db errors: Health groups them; unique-key clashes alone only warn", () => 
   assert.equal(s.groups[0].n, 2);
   assert.equal(describeErr(s.groups[0]), "write a (x2): m 42703");
 });
+
+test("db errors: what a page may report, and who made a request", async () => {
+  const { cleanReport, jwtSub } = await import("../lib/dberrors");
+  assert.deepEqual(cleanReport({ method: "patch", target: "actions", status: 403, code: "42501", message: "denied", page: "/actions?action=1", extra: "x" }),
+    { method: "PATCH", target: "actions", status: 403, code: "42501", message: "denied", page: "/actions" });
+  assert.equal(cleanReport({ method: "PUT", target: "actions", status: 400 }), null);          // not a REST verb we use
+  assert.equal(cleanReport({ method: "GET", target: "db_errors", status: 400 }), null);       // never about itself
+  assert.equal(cleanReport({ method: "GET", target: "a?b=1", status: 400 }), null);           // a table name only
+  assert.equal(cleanReport({ method: "GET", target: "actions", status: 200 }), null);         // not a failure
+  assert.equal(cleanReport({ method: "GET", target: "actions", status: 400, page: "https://evil" })?.page, null);
+  const tok = (o: object) => `Bearer x.${Buffer.from(JSON.stringify(o)).toString("base64url")}.y`;
+  assert.equal(jwtSub(tok({ sub: "8c0f8a3e-1111-4222-8333-944455556666" })), "8c0f8a3e-1111-4222-8333-944455556666");
+  assert.equal(jwtSub(tok({ sub: "not-a-uuid" })), null);
+  assert.equal(jwtSub(null), null);
+  const s = summariseErrors([{ at: "2026-11-30T00:00:00Z", method: "PATCH", target: "actions", status: 403, code: "42501", message: "denied", source: "browser", page: "/actions" }]);
+  assert.equal(describeErr(s.groups[0]), "update actions (on a page) /actions: denied");
+});
