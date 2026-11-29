@@ -52,6 +52,13 @@ const since = new Date(Date.now() - 26 * 3600_000).toISOString();
     for (const st of steps ?? []) console.log(`  ${st.status.padEnd(8)} ${st.step.padEnd(14)} ${st.started_at && st.finished_at ? Math.round((Date.parse(st.finished_at) - Date.parse(st.started_at)) / 1000) + "s" : ""} ${st.error ? "ERROR " + st.error.slice(0, 150) : JSON.stringify(st.stats ?? {})}`);
   }
 
+  // failed database calls recorded by the service-role client (lib/dberrors.ts) - the table, the call and the message
+  const { data: dbe } = await db.from("db_errors").select("at,method,target,status,code,message").gte("at", new Date(Date.now() - 24 * 3600_000).toISOString()).limit(1000);
+  const { summariseErrors, describe } = await import("../lib/dberrors");
+  const dg = summariseErrors((dbe ?? []) as never).groups;
+  console.log(`== DATABASE ERRORS (24 h): ${dg.length ? dg.length + " kinds" : "none"}`);
+  for (const g of dg.slice(0, 15)) console.log(`  ${g.code ?? ""} ${describe(g)}`);
+
   const [{ data: risky }, { data: people }, { data: open }, { data: lr }, { data: ro }, { count: dirty }] = await Promise.all([
     db.from("actions").select("title,due_date,risk,risk_note,risk_next_step,risk_since,assignee_id").in("risk", ["at_risk", "late"]).not("status", "in", "(done,cancelled)").order("due_date").limit(300),
     db.from("profiles").select("id,full_name,weekly_capacity").eq("is_active", true),
