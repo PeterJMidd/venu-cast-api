@@ -8,6 +8,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import ExcelJS from "exceljs";
+import { rulesFor } from "./learning";
 import type { sbAdmin } from "./supabase/server";
 import { graphToken } from "./mail";
 
@@ -190,11 +191,12 @@ export async function reviewSource(db: Db, itemId: string, driveId: string) {
     const content = await readFile(driveId, itemId, f.name);
     const wide = TRACKER.test(f.path) || !f.market_id;
     const ctx = await hubContext(db, f.market_id, wide);
+    const houseRules = await rulesFor(db, ["documents", "general"], { marketId: f.market_id, allMarkets: wide });
     const today = new Date().toLocaleDateString("en-CA", { timeZone: "Australia/Melbourne" });
     const ask = `You keep the Yo-Chi International Hub in step with the international SharePoint folder. Today is ${today}.
 FILE: ${f.path} (modified ${String(f.modified_at).slice(0, 10)}${f.modified_by ? ` by ${f.modified_by}` : ""})
 ${TRACKER.test(f.path) ? "This is the SIGNED AGREEMENTS TRACKER, the team's master record of every deal: compare EVERY sheet (deal summary, per-market tabs, funding & fees, support windows, D&O and insurance, annual business plan deadlines, compliance register, entities, grants) with the Hub and list every difference or missing item.\n" : ""}
-WHAT THE HUB HOLDS NOW: ${ctx}
+${houseRules}WHAT THE HUB HOLDS NOW: ${ctx}
 
 List only what should change in the Hub because of this document: obligations (recurring or one-off deadlines with a date) the Hub lacks or has wrong; actions someone must take; issues (risks, breaches, gaps, money owed); fee_check when the document changes fees, royalties or payment terms (the Hub will re-read the executed agreement); market field updates; external contacts named with an email; knowledge worth keeping. Quote the evidence. Do not repeat what the Hub already has. At most 40 updates, the most important first. Facts only from the document.`;
     // streamed with room to write: the tracker alone can hold dozens of differences

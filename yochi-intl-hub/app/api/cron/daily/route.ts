@@ -14,6 +14,7 @@ import { inventorySources } from "@/lib/sourcesync";
 import { summariseDecisions } from "@/lib/decisioncount";
 import { queueRefreshes } from "@/lib/knowledgegen";
 import { runDailyImprovement } from "@/lib/dailyimprove";
+import { runLearning } from "@/lib/learning";
 import { buildPack } from "@/lib/pnl";
 import { generateBriefing, mondayOf } from "@/lib/briefing";
 import { buildGroupReview, buildMarketReview, reviewableMarkets } from "@/lib/review";
@@ -157,6 +158,13 @@ export async function GET(req: Request) {
 
     // 3d. daily improvement: refresh plans where something changed, and "Do it" on tasks due soon
     //     (runs as Peter, the Hub admin; drafts only, nothing is sent)
+    // learn from yesterday's corrections first, so today's refreshed plans already follow the new rules
+    try {
+      const lr = await runLearning(db);
+      (stats as Record<string, number>).rules_learned = lr.new_rules;
+    } catch (e) {
+      console.error("[daily] learning", e instanceof Error ? e.message : e);
+    }
     try {
       const { data: admin } = await db.from("profiles").select("id").eq("role", "admin").eq("is_active", true).order("created_at").limit(1).maybeSingle();
       const di = await runDailyImprovement(db, admin?.id ?? null);

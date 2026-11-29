@@ -8,6 +8,7 @@
 //   - a new external person           -> suggested contact
 //   - not international               -> ignored
 // Nothing is ever sent. Raw emails stay admin-only; others see the summary.
+import { rulesFor } from "./learning";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
@@ -104,8 +105,14 @@ async function listNewFiles(db: Db, token: string) {
     url = j["@odata.nextLink"] ?? null;
   }
   if (!files.length) return { driveId: drive.id as string, files: [] };
-  const { data: done } = await db.from("email_drop_files").select("file_id").in("file_id", files.map((f) => f.id));
-  const seen = new Set((done ?? []).map((d) => d.file_id));
+  // in chunks: thousands of ids in one .in() overflow the request URL, the lookup silently returns nothing,
+  // and every run re-reads (and skips) the same oldest files forever (29-Nov history import)
+  const seen = new Set<string>();
+  for (let i = 0; i < files.length; i += 150) {
+    const { data: done, error } = await db.from("email_drop_files").select("file_id").in("file_id", files.slice(i, i + 150).map((f) => f.id));
+    if (error) throw new Error(`drop file lookup: ${error.message}`);
+    for (const d of done ?? []) seen.add(d.file_id);
+  }
   const fresh = files.filter((f) => !seen.has(f.id)).sort((a, b) => a.createdDateTime.localeCompare(b.createdDateTime));
   // a local backlog drain (scripts/drain-drop.ts) works from the newest end so it never races the cron for the same files
   if (process.env.DROP_NEWEST_FIRST === "1") fresh.reverse();
@@ -201,11 +208,12 @@ export async function scanEmailDrop(db: Db) {
   const team = (people ?? []).map((p) => `${p.full_name ?? ""} <${p.email}>`).join("; ");
   const knownContacts = new Set((contacts ?? []).map((c) => (c.email ?? "").toLowerCase()));
   const client = new Anthropic();
+  const houseRules = await rulesFor(db as never, ["email_triage", "general"], { allMarkets: true });
 
   const groups: [Mail[], boolean][] = [[mails.filter((m) => !isHistory(m)), false], [mails.filter(isHistory), true]];
   for (const [list, history] of groups) for (let i = 0; i < list.length; i += BATCH) {
     const batch = list.slice(i, i + BATCH);
-    const prompt = `MARKETS: ${marketList}\nTEAM: ${team}\nTODAY: ${new Date().toISOString().slice(0, 10)}\n\nOPEN ACTIONS (id | market | title):\n${actionList}\n\nEMAILS:\n` +
+    const prompt = `${houseRules}MARKETS: ${marketList}\nTEAM: ${team}\nTODAY: ${new Date().toISOString().slice(0, 10)}\n\nOPEN ACTIONS (id | market | title):\n${actionList}\n\nEMAILS:\n` +
       batch.map((m, k) => `--- EMAIL ${k}${history ? " (HISTORY)" : ""}\nFrom: ${m.from}\nTo: ${m.to}\nCc: ${m.cc}\nReceived: ${m.received}\nSubject: ${m.subject}\n\n${m.text}`).join("\n\n") +
       `\n\nReturn one result per email, with index matching the EMAIL number.${history ? HISTORY_NOTE : ""}`;
     let results: z.infer<typeof Triage>["results"] = [];
