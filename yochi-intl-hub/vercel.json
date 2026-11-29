@@ -19,6 +19,14 @@
     {
       "path": "/api/cron/agents",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron/exec?tz=aedt",
+      "schedule": "0 20 * * *"
+    },
+    {
+      "path": "/api/cron/exec?tz=aest",
+      "schedule": "0 21 * * *"
     }
   ]
 }

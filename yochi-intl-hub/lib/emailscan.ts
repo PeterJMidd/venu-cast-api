@@ -107,6 +107,8 @@ async function listNewFiles(db: Db, token: string) {
   const { data: done } = await db.from("email_drop_files").select("file_id").in("file_id", files.map((f) => f.id));
   const seen = new Set((done ?? []).map((d) => d.file_id));
   const fresh = files.filter((f) => !seen.has(f.id)).sort((a, b) => a.createdDateTime.localeCompare(b.createdDateTime));
+  // a local backlog drain (scripts/drain-drop.ts) works from the newest end so it never races the cron for the same files
+  if (process.env.DROP_NEWEST_FIRST === "1") fresh.reverse();
   return { driveId: drive.id as string, files: fresh.slice(0, MAX_FILES) };
 }
 
