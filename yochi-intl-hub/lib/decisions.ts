@@ -31,7 +31,7 @@ export function useDecisions(enabled = true) {
     enabled,
     queryFn: async (): Promise<Decision[]> => {
       const s = sb();
-      const [ov, fv, lt, ev, wht, props, mk, ct, srcs] = await Promise.all([
+      const [ov, fv, lt, ev, wht, props, mk, ct, srcs, done] = await Promise.all([
         must(s.from("obligation_verifications").select("id,market_id,created_at,status,findings").eq("status", "done")),
         must(s.from("fee_verifications").select("id,market_id,created_at,status,findings,document_title,executed").eq("status", "done")),
         must(s.from("late_payment_terms").select("market_id,rate_basis,rate_pct,clause_ref").eq("status", "proposed")),
@@ -41,6 +41,9 @@ export function useDecisions(enabled = true) {
         must(s.from("markets").select("id,name").eq("confirmed", false)),
         must(s.from("contacts").select("id,full_name,organisation,email,role_title,notes,contact_markets(market_id)").eq("approved", false).limit(200)),
         must(s.from("source_reviews").select("id,market_id,file_name,findings,created_at").order("created_at", { ascending: false }).limit(500)),
+        // tasks the evidence says are finished: waiting for a yes, or closed by the Hub in the last 3 days (to glance at / reopen)
+        must(s.from("completion_checks").select("id,status,confidence,evidence,evidence_url,evidence_date,created_at,actions(id,title,market_id,due_date)")
+          .or(`status.eq.pending,and(status.eq.auto_closed,created_at.gte.${new Date(Date.now() - 3 * 86400_000).toISOString()})`).limit(200)),
       ]);
       const out: Decision[] = [];
       for (const r of latestPer(ov as { id: string; market_id: string | null; created_at: string; findings: Finding[] }[])) {
@@ -105,6 +108,14 @@ export function useDecisions(enabled = true) {
             rank: f.severity === "critical" ? 5 : f.severity === "high" ? 30 : 55, href: "/documents",
             inline: { api: "/api/admin/source/decide", run_id: r.id, finding_id: f.id, accept: KIND_LABEL[f.kind] ?? "Accept", keep: "Set aside" } });
         }
+      for (const c of done as { id: string; status: string; confidence: string; evidence: string; evidence_date: string | null; actions: { id: string; title: string; market_id: string | null; due_date: string | null } | null }[]) {
+        if (!c.actions) continue;
+        const closed = c.status === "auto_closed";
+        out.push({ key: `done:${c.id}`, type: "done", group: closed ? "Closed by the Hub" : "Tasks that look done", title: `${closed ? "Closed" : "Looks done"}: ${c.actions.title}`,
+          detail: `${c.evidence}${c.evidence_date ? ` (${c.evidence_date})` : ""}${closed ? "" : ` - ${c.confidence} confidence`}`, market_id: c.actions.market_id, due: c.actions.due_date,
+          rank: closed ? 95 : 15, href: `/actions?action=${c.actions.id}`,
+          inline: { api: "/api/admin/done/decide", run_id: "", finding_id: c.id, accept: closed ? "Confirm" : "Mark done", keep: closed ? "Reopen" : "Not done yet" } });
+      }
       return out.sort((a, b) => a.rank - b.rank || (a.due ?? "9999").localeCompare(b.due ?? "9999"));
     },
   });

@@ -5,6 +5,7 @@ import { processKnowledgeQueue } from "@/lib/knowledgegen";
 import { processObligationQueue } from "@/lib/obligationverify";
 import { processSourceQueue } from "@/lib/sourcesync";
 import { sbAdmin } from "@/lib/supabase/server";
+import { detectDone } from "@/lib/donedetect";
 
 export const fetchCache = "force-no-store";
 export const dynamic = "force-dynamic";
@@ -24,5 +25,7 @@ export async function GET(req: Request) {
   // documents stuck "reviewing" for 20+ minutes were cut off: try again
   await db.from("source_files").update({ review_status: "changed" }).in("review_status", ["queued", "reviewing"]).lt("reviewed_at", stale);
   const [n, k, v, d] = await Promise.all([processQueue(db), processKnowledgeQueue(db), processObligationQueue(db), processSourceQueue(db, 3).catch(() => 0)]);
-  return NextResponse.json({ ok: true, ran: n, playbooks: k, compliance_checks: v, documents: d });
+  // every half hour: tasks with new evidence -> done? (closes the clear ones, asks about the rest)
+  const done = new Date().getUTCMinutes() % 30 < 5 ? await detectDone(db, { limit: 16 }).catch((e) => ({ error: String(e) })) : null;
+  return NextResponse.json({ ok: true, ran: n, playbooks: k, compliance_checks: v, documents: d, done });
 }
