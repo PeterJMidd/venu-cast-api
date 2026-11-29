@@ -9,6 +9,7 @@ import { format, parseISO } from "date-fns";
 import { sb } from "@/lib/supabase/client";
 import { must, useInvalidate, useMarkets, useMe } from "@/lib/hooks";
 import { Empty, Section } from "@/components/ui";
+import { RecAgreement } from "@/components/RecAgreement";
 
 type Rule = { id: string; scope: string; market_id: string | null; stream: string | null; rule: string; evidence: string | null; signals: number;
   status: string; source: string; last_seen_at: string; created_at: string };
@@ -75,6 +76,10 @@ export default function LearningPage() {
       </div>
       {msg && <p className="rounded bg-gray-50 px-3 py-2 text-sm">{msg}</p>}
 
+      <Section title="How good are the Hub's recommendations?">
+        <p className="mb-2 text-xs text-gray-500">How often the decision matched what the Hub recommended in Decisions. Trust the one-click selections for a kind of decision once its high-confidence agreement stays high; every disagreement is fed into the morning learning run.</p>
+        <RecAgreement />
+      </Section>
       <Section title="Is it getting smarter?">
         <p className="mb-2 text-xs text-gray-500">Share of the Hub&apos;s output the team kept, by week (Monday). Rising numbers mean fewer corrections.</p>
         {weeks.length === 0 ? <Empty>No decisions recorded yet.</Empty> : (

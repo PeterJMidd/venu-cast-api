@@ -112,11 +112,20 @@ export async function gatherSignals(db: Db, since: string) {
   const tidy_outcomes = ((tidy ?? []) as unknown as { kind: string; reason: string; status: string; actions: { title: string; market_id: string | null } | null }[])
     .map((t) => ({ outcome: t.status === "applied" ? "accepted" : "left as it was", kind: t.kind, task: t.actions?.title, market: code(t.actions?.market_id), hub_reason: cut(t.reason, 300) }));
 
-  return { plan_rewrites, draft_outcomes, proposal_outcomes, finding_outcomes, person_guidance, done_outcomes, tidy_outcomes };
+  // 8. the Hub's recommendations on decisions: where a person went the other way (the strongest lesson), plus agreement counts
+  const { data: ro } = await db.from("rec_outcomes").select("source,market_id,title,rec_action,rec_confidence,rec_reason,decision,agreed").gte("decided_at", since).limit(400);
+  const rec_outcomes = {
+    agreed: (ro ?? []).filter((r) => r.agreed).length, disagreed: (ro ?? []).filter((r) => !r.agreed).length,
+    disagreements: (ro ?? []).filter((r) => !r.agreed).slice(0, 60).map((r) => ({ kind: r.source, market: code(r.market_id), item: cut(r.title, 200),
+      hub_said: `${r.rec_action} (${r.rec_confidence}): ${cut(r.rec_reason, 200)}`, person_chose: r.decision })),
+  };
+
+  return { plan_rewrites, draft_outcomes, proposal_outcomes, finding_outcomes, person_guidance, done_outcomes, tidy_outcomes, rec_outcomes };
 }
 export type Signals = Awaited<ReturnType<typeof gatherSignals>>;
 export const signalCounts = (s: Signals) => ({ plan_rewrites: s.plan_rewrites.length, drafts: s.draft_outcomes.length, proposals: s.proposal_outcomes.length,
-  findings: s.finding_outcomes.length, guidance: s.person_guidance.length, done_checks: s.done_outcomes.length, tidy_ups: s.tidy_outcomes.length });
+  findings: s.finding_outcomes.length, guidance: s.person_guidance.length, done_checks: s.done_outcomes.length, tidy_ups: s.tidy_outcomes.length,
+  recommendations: s.rec_outcomes.agreed + s.rec_outcomes.disagreed });
 
 // ---------------------------------------------------------------- learning
 const Lesson = z.object({
@@ -162,6 +171,7 @@ Rules of thumb:
 - A guidance note a person wrote on one task may apply to the whole stream or market; generalise only when it clearly does.
 - Never duplicate an existing rule; reinforce it instead. Retire a learned rule only when the behaviour now clearly contradicts it (never retire source=person rules).
 - Done checks: a task the Hub closed that a person reopened means the evidence was not enough - write a rule (scope plans) about what does NOT count as done for that kind of task.
+- rec_outcomes: the Hub recommended accept / keep on each decision; "disagreements" are where the person went the other way. Each is a direct correction of the Hub's judgement - write rules (scope documents for document findings, email_triage for suggested contacts, compliance for compliance dates, urgent problems and fee terms) that would have made the recommendation right, e.g. what kind of finding this team always sets aside. A high-confidence miss matters most.
 - Scopes: plans (task plans and "Do it" work), drafts (email drafts), email_triage (which emails become proposals and how), documents (SharePoint document reviews), compliance (deadline / fee checks), general (everything).
 - Each rule: one short imperative sentence, concrete, no hedging. Market codes: ${(mk ?? []).map((m) => `${m.code}=${m.name}`).join("; ")}. Stream codes: ${(streams ?? []).map((x) => `${x.code}=${x.name}`).join("; ")}.
 - If nothing worth learning, return empty lists.

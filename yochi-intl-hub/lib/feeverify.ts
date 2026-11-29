@@ -3,6 +3,7 @@
 // 2. A structured extraction turns its notes into fee terms with clauses/quotes.
 // 3. Each term is compared with intl.fee_terms -> findings awaiting a decision.
 import Anthropic from "@anthropic-ai/sdk";
+import { recordOutcome } from "./recoutcome";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
@@ -98,7 +99,7 @@ export async function decideFinding(db: Db, runId: string, findingId: string, de
   const { data: run } = await db.from("fee_verifications").select("*").eq("id", runId).single();
   if (!run) throw new Error("Verification not found");
   const findings = run.findings as { id: string; fee_type: string; kind: string; hub: { id: string } | null;
-    agreement: Record<string, unknown> | null; clause: string | null; quote: string | null; decision: string | null }[];
+    agreement: Record<string, unknown> | null; clause: string | null; quote: string | null; decision: string | null; rec?: { action?: string } }[];
   const f = findings.find((x) => x.id === findingId);
   if (!f) throw new Error("Finding not found");
   const now = new Date().toISOString();
@@ -113,6 +114,7 @@ export async function decideFinding(db: Db, runId: string, findingId: string, de
     // keeping the Hub's value: only mark verified when the agreement agreed with it
     if (f.kind === "match") await db.from("fee_terms").update(evidence).eq("id", f.hub.id);
   }
+  await recordOutcome(db, { source: "fee", item_ref: `${runId}:${findingId}`, market_id: run.market_id, title: `${f.kind}: ${f.fee_type}`, rec: f.rec, decision, who: userId });
   f.decision = `${decision} by ${userId} at ${now}`;
   await db.from("fee_verifications").update({ findings }).eq("id", runId);
 }

@@ -7,6 +7,7 @@
 // 3. Each finding waits for a decision; accepting re-dates the calendar, keeping
 //    any raised task (moved, with a comment saying why).
 import Anthropic from "@anthropic-ai/sdk";
+import { recordOutcome } from "./recoutcome";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { rulesFor } from "./learning";
@@ -308,6 +309,8 @@ Found by the compliance check on ${new Date(run.created_at).toLocaleDateString("
     if (f.kind === "match" && f.obligation_id) await db.from("obligations").update(evidence).eq("id", f.obligation_id);
     result = "kept";
   }
+  await recordOutcome(db, { source: f.kind === "urgent" ? "urgent" : "compliance", item_ref: `${runId}:${findingId}`, market_id: run.market_id, title: f.title,
+    rec: (f as { rec?: { action?: string } }).rec, decision, who });
   f.decision = `${decision} (${result}) by ${who} at ${now}`;
   await db.from("obligation_verifications").update({ findings }).eq("id", runId);
   return result;
