@@ -65,11 +65,12 @@ export async function assessRisk(db: Db, opts: { limit?: number; ids?: string[];
   for (let i = 0; i < todo.length; i += 12) {
     const chunk = todo.slice(i, i + 12);
     const ids = chunk.map((a) => a.id);
-    const [{ data: cm }, { data: em }, { data: wt }, { data: pl }] = await Promise.all([
+    const [{ data: cm }, { data: em }, { data: wt }, { data: pl }, { data: gd }] = await Promise.all([
       db.from("comments").select("action_id,author_text,author_id,body,created_at").in("action_id", ids).order("created_at", { ascending: false }).limit(200),
       db.from("email_items").select("action_id,from_address,subject,summary,received_at").in("action_id", ids).order("received_at", { ascending: false }).limit(150),
       db.from("waits").select("action_id,party_name,waiting_for,since,chases,status").in("action_id", ids).neq("status", "resolved"),
       db.from("action_plans").select("action_id,created_at").in("action_id", ids),
+      db.from("action_guidance").select("action_id,body,updated_at").in("action_id", ids).order("updated_at", { ascending: false }),
     ]);
     const blocks = chunk.map((a) => {
       const c = (cm ?? []).filter((x) => x.action_id === a.id).slice(0, 5);
@@ -80,6 +81,7 @@ export async function assessRisk(db: Db, opts: { limit?: number; ids?: string[];
 ${a.title}
 ${cut(a.description, 300)}
 Plan written: ${(pl ?? []).some((x) => x.action_id === a.id) ? "yes" : "no"}. Last activity: ${last ? `${last.slice(0, 10)} (${daysBetween(last, today)} days ago)` : "none since it was created " + a.created_at.slice(0, 10)}.
+${(gd ?? []).filter((g) => g.action_id === a.id).slice(0, 3).map((g) => `TEAM GUIDANCE (${String(g.updated_at).slice(0, 10)}, trust this over older evidence): ${cut(g.body, 300)}`).join("\n")}
 ${w ? `Waiting on ${w.party_name} since ${w.since} for: ${w.waiting_for} (${w.chases} chases${w.status === "escalate" ? ", needs escalating" : ""})` : "Not waiting on anyone recorded."}
 Updates:${c.length ? "" : " none"}
 ${c.map((x) => `- ${String(x.created_at).slice(0, 10)} ${x.author_text ?? who(x.author_id)}: ${cut(x.body, 240).replace(/\s+/g, " ")}`).join("\n")}

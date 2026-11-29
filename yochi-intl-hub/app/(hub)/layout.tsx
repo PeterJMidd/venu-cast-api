@@ -37,6 +37,7 @@ const ADMIN_NAV = [
   { href: "/decisions", label: "Decisions" },
   { href: "/inbox", label: "Email inbox" },
   { href: "/learning", label: "Learning" },
+  { href: "/health", label: "Health" },
   { href: "/admin", label: "Admin" },
 ];
 // shown in the desktop bar; everything else sits under "More" (the full menu did not fit a laptop screen)

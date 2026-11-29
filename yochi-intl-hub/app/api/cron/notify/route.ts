@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { heartbeat } from "@/lib/health";
 import { cronOk } from "@/lib/auth";
 import { actionRow, esc, sendMail, wrap } from "@/lib/mail";
 import { sbAdmin } from "@/lib/supabase/server";
@@ -47,5 +48,6 @@ export async function GET(req: Request) {
     await db.from("notify_outbox").update({ sent_at: new Date().toISOString() }).in("id", ids);
   }
   console.log("[cron/notify] done", { people: byUser.size, sent });
+  await heartbeat(db, "notify", { ok: !qErr, error: qErr?.message ?? null, stats: { people: byUser.size, sent } });
   return NextResponse.json({ ok: true, people: byUser.size, sent });
 }

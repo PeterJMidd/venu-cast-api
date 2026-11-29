@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { heartbeat, nestedErrors } from "@/lib/health";
 import { cronOk } from "@/lib/auth";
 import { processQueue } from "@/lib/agentqueue";
 import { processKnowledgeQueue } from "@/lib/knowledgegen";
@@ -17,6 +18,20 @@ export const maxDuration = 800;
 export async function GET(req: Request) {
   if (!cronOk(req)) return NextResponse.json({ error: "unauthorised" }, { status: 401 });
   const db = sbAdmin();
+  const started = new Date().toISOString();
+  try {
+    const result = await run(db);
+    const errs = nestedErrors(result);
+    await heartbeat(db, "agents", { ok: errs.length === 0, error: errs.join(" | ") || null, stats: result, started });
+    return NextResponse.json({ ok: true, ...result });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    await heartbeat(db, "agents", { ok: false, error: msg, started });
+    return NextResponse.json({ error: msg }, { status: 500 });
+  }
+}
+
+async function run(db: ReturnType<typeof sbAdmin>) {
   // playbook jobs stuck running for 20+ minutes were cut off: queue them again
   const stale = new Date(Date.now() - 20 * 60_000).toISOString();
   await db.from("knowledge_jobs").update({ status: "queued" }).eq("status", "running").lt("started_at", stale).lt("attempts", 2);
@@ -35,5 +50,5 @@ export async function GET(req: Request) {
   const risk = hour >= 5 ? await assessRisk(db, { limit: 24 }).catch((e) => ({ error: String(e) })) : null;
   // hourly: today's snapshot of the key numbers (Trends page, week-on-week in the 7am update)
   const metrics = new Date().getUTCMinutes() < 5 ? await snapshotMetrics(db).catch((e) => ({ error: String(e) })) : null;
-  return NextResponse.json({ ok: true, ran: n, playbooks: k, compliance_checks: v, documents: d, done, risk, metrics });
+  return { ran: n, playbooks: k, compliance_checks: v, documents: d, done, risk, metrics };
 }
