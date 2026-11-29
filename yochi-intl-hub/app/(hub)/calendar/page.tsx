@@ -6,6 +6,7 @@ import { addMonths, endOfMonth, format, formatISO, parseISO, startOfMonth } from
 import { useActions, useEvents, useMarkets } from "@/lib/hooks";
 import { isOpen } from "@/lib/format";
 import { Empty } from "@/components/ui";
+import { CalendarSubscribe } from "@/components/CalendarSubscribe";
 
 type Row = { date: string; title: string; market: string; kind: string; href?: string };
 
@@ -86,6 +87,7 @@ export default function CalendarPage() {
         </section>
       ))}
       <p className="text-[11px] text-gray-400">Dates generated from the compliance calendar are marked to verify with the in-market adviser until confirmed.</p>
+      <CalendarSubscribe />
     </div>
   );
 }

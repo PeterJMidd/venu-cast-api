@@ -293,3 +293,16 @@ test("workload: weeks, overload, safe date moves", () => {
   assert.equal(validMove("move_date", { due_date: "2026-12-05", deadlineLinked: false }, "2027-03-01", "2026-11-30"), false);
   assert.equal(validMove("move_owner", { due_date: null, deadlineLinked: true }, "", "2026-11-30"), true);
 });
+
+import { buildIcs, fold, hashToken, icsText } from "../lib/icsfeed";
+test("calendar feed: escaping, 75-octet folding, all-day events", () => {
+  assert.equal(icsText("a;b,c\\d\nnext"), "a\\;b\\,c\\\\d\\nnext");
+  const long = "SUMMARY:" + "é".repeat(80);
+  for (const l of fold(long).split("\r\n")) assert.ok(Buffer.byteLength(l) <= 75);
+  assert.equal(fold(long).replace(/\r\n /g, ""), long);
+  const ics = buildIcs("Test", [{ uid: "task-1", date: "2026-12-31", summary: "File, return; now", description: "x", url: "https://h/a", category: "Task" }], new Date("2026-11-29T00:00:00Z"));
+  assert.ok(ics.includes("DTSTART;VALUE=DATE:20261231\r\nDTEND;VALUE=DATE:20270101"));
+  assert.ok(ics.includes("SUMMARY:File\\, return\\; now"));
+  assert.ok(ics.startsWith("BEGIN:VCALENDAR\r\n") && ics.endsWith("END:VCALENDAR\r\n"));
+  assert.equal(hashToken("abc").length, 64);
+});
