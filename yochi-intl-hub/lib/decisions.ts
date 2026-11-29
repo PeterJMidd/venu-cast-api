@@ -125,8 +125,11 @@ export function useDecisions(enabled = true) {
           : t.kind === "wrong_market" ? [`Wrong market: ${t.actions.title}`, `Re-file under ${t.markets?.name ?? "Group"}`, "Re-file"]
           : t.kind === "no_stream" ? [`No stream: ${t.actions.title}`, `Set stream to ${t.stream}`, "Set stream"]
           : t.kind === "no_due" ? [`No due date: ${t.actions.title}`, `Set due ${t.due_date}`, "Set date"]
+          : t.kind === "move_date" ? [`Workload: ${t.actions.title}`, `Move due ${t.actions.due_date ?? "-"} to ${t.due_date}`, "Move date"]
+          : t.kind === "move_owner" ? [`Workload: ${t.actions.title}`, `Hand to ${t.profiles?.full_name ?? "?"}`, "Hand over"]
+          : t.kind === "no_owner" ? [`No owner: ${t.actions.title}`, `Give it to ${t.profiles?.full_name ?? "?"}`, "Set owner"]
           : [`Owner: ${t.actions.title}`, `Give it to ${t.profiles?.full_name ?? "?"}`, "Change owner"];
-        out.push({ key: `tidy:${t.id}`, type: "tidy", group: "Task tidy-ups", title: what[0], detail: `${what[1]}. ${t.reason}`, market_id: t.actions.market_id, due: t.actions.due_date,
+        out.push({ key: `tidy:${t.id}`, type: "tidy", group: ["move_owner", "move_date"].includes(t.kind) ? "Workload" : "Task tidy-ups", title: what[0], detail: `${what[1]}. ${t.reason}`, market_id: t.actions.market_id, due: t.actions.due_date,
           rank: 75, href: `/decisions?action=${t.action_id}`, inline: { api: "/api/admin/tidy/decide", run_id: "", finding_id: t.id, accept: what[2], keep: "Leave it" } });
       }
       return out.sort((a, b) => a.rank - b.rank || (a.due ?? "9999").localeCompare(b.due ?? "9999"));
