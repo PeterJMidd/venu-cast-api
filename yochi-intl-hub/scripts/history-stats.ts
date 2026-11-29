@@ -3,7 +3,7 @@
 import { createClient } from "@supabase/supabase-js";
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { db: { schema: "intl" } });
 (async () => {
-  const since = new Date(Date.now() - 6 * 3600_000).toISOString();
+  const since = new Date(Date.now() - Number(process.env.HOURS ?? 6) * 3600_000).toISOString();
   const old = new Date(Date.now() - 3 * 86400_000).toISOString();
   const [{ data: items }, { data: props }, { data: contacts }, { data: markets }, { data: mk }, { data: drops }] = await Promise.all([
     db.from("email_items").select("received_at,relevance,status,market_id,action_id,from_address,subject,summary").gte("created_at", since).lt("received_at", old),

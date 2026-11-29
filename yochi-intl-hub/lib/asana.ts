@@ -148,7 +148,8 @@ export async function runAsanaSync(db: SupabaseClient): Promise<Stats> {
             stats.skipped_local_newer++;
             continue;
           }
-          const status = t.completed ? "done" : existing.status === "done" ? "open" : existing.status;
+          // a task cancelled in the Hub (e.g. merged as a duplicate) is completed in Asana - keep it cancelled here
+          const status = t.completed ? (existing.status === "cancelled" ? "cancelled" : "done") : existing.status === "done" ? "open" : existing.status;
           // only take Asana's owner if someone changed it in Asana since the last sync
           const ownerChanged = (asanaWho ?? "") !== String(existing.asana_assignee ?? "").toLowerCase();
           const { assignee_id, assignee_text, ...rest } = base;
@@ -195,7 +196,7 @@ export async function runAsanaSync(db: SupabaseClient): Promise<Stats> {
       const body = {
         name: a.title,
         notes: a.description ?? "",
-        completed: a.status === "done",
+        completed: a.status === "done" || a.status === "cancelled",
         due_on: a.due_date,
         ...(assignee ? { assignee } : {}),
       };

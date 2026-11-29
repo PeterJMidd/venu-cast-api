@@ -53,6 +53,8 @@ export async function summariseDecisions(db: Db): Promise<DecisionSummary> {
   add("Suggested contacts", contacts ?? 0);
   const { count: looksDone } = await db.from("completion_checks").select("id", { count: "exact", head: true }).eq("status", "pending");
   add("Tasks that look done", looksDone ?? 0);
+  const { count: tidy } = await db.from("hygiene_findings").select("id", { count: "exact", head: true }).eq("status", "pending");
+  add("Task tidy-ups", tidy ?? 0);
   const rank: Record<string, number> = { critical: 0, high: 1, medium: 2 };
   urgent.sort((a, b) => (rank[a.severity] ?? 1) - (rank[b.severity] ?? 1) || (a.act_by ?? "9").localeCompare(b.act_by ?? "9"));
   return { total: Object.values(groups).reduce((a, b) => a + b, 0), groups, urgent, wrong_dates: wrong,

@@ -31,7 +31,7 @@ export function useDecisions(enabled = true) {
     enabled,
     queryFn: async (): Promise<Decision[]> => {
       const s = sb();
-      const [ov, fv, lt, ev, wht, props, mk, ct, srcs, done] = await Promise.all([
+      const [ov, fv, lt, ev, wht, props, mk, ct, srcs, done, tidy] = await Promise.all([
         must(s.from("obligation_verifications").select("id,market_id,created_at,status,findings").eq("status", "done")),
         must(s.from("fee_verifications").select("id,market_id,created_at,status,findings,document_title,executed").eq("status", "done")),
         must(s.from("late_payment_terms").select("market_id,rate_basis,rate_pct,clause_ref").eq("status", "proposed")),
@@ -44,6 +44,7 @@ export function useDecisions(enabled = true) {
         // tasks the evidence says are finished: waiting for a yes, or closed by the Hub in the last 3 days (to glance at / reopen)
         must(s.from("completion_checks").select("id,status,confidence,evidence,evidence_url,evidence_date,created_at,actions(id,title,market_id,due_date)")
           .or(`status.eq.pending,and(status.eq.auto_closed,created_at.gte.${new Date(Date.now() - 3 * 86400_000).toISOString()})`).limit(200)),
+        must(s.from("hygiene_findings").select("id,kind,reason,due_date,stream,action_id,actions:action_id(title,market_id,due_date),keep:other_action_id(title),markets(name),profiles:assignee_id(full_name)").eq("status", "pending").limit(200)),
       ]);
       const out: Decision[] = [];
       for (const r of latestPer(ov as { id: string; market_id: string | null; created_at: string; findings: Finding[] }[])) {
@@ -115,6 +116,18 @@ export function useDecisions(enabled = true) {
           detail: `${c.evidence}${c.evidence_date ? ` (${c.evidence_date})` : ""}${closed ? "" : ` - ${c.confidence} confidence`}`, market_id: c.actions.market_id, due: c.actions.due_date,
           rank: closed ? 95 : 15, href: `/actions?action=${c.actions.id}`,
           inline: { api: "/api/admin/done/decide", run_id: "", finding_id: c.id, accept: closed ? "Confirm" : "Mark done", keep: closed ? "Reopen" : "Not done yet" } });
+      }
+      type Tidy = { id: string; kind: string; reason: string; due_date: string | null; stream: string | null; action_id: string; actions: { title: string; market_id: string | null; due_date: string | null } | null;
+        keep: { title: string } | null; markets: { name: string } | null; profiles: { full_name: string | null } | null };
+      for (const t of tidy as unknown as Tidy[]) {
+        if (!t.actions) continue;
+        const what = t.kind === "duplicate" ? [`Duplicate: ${t.actions.title}`, `Merge into "${t.keep?.title ?? "?"}"`, "Merge"]
+          : t.kind === "wrong_market" ? [`Wrong market: ${t.actions.title}`, `Re-file under ${t.markets?.name ?? "Group"}`, "Re-file"]
+          : t.kind === "no_stream" ? [`No stream: ${t.actions.title}`, `Set stream to ${t.stream}`, "Set stream"]
+          : t.kind === "no_due" ? [`No due date: ${t.actions.title}`, `Set due ${t.due_date}`, "Set date"]
+          : [`Owner: ${t.actions.title}`, `Give it to ${t.profiles?.full_name ?? "?"}`, "Change owner"];
+        out.push({ key: `tidy:${t.id}`, type: "tidy", group: "Task tidy-ups", title: what[0], detail: `${what[1]}. ${t.reason}`, market_id: t.actions.market_id, due: t.actions.due_date,
+          rank: 75, href: `/decisions?action=${t.action_id}`, inline: { api: "/api/admin/tidy/decide", run_id: "", finding_id: t.id, accept: what[2], keep: "Leave it" } });
       }
       return out.sort((a, b) => a.rank - b.rank || (a.due ?? "9999").localeCompare(b.due ?? "9999"));
     },

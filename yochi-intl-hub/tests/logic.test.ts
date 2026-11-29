@@ -221,3 +221,34 @@ test("drafts expire when their task closes, their wait ends, or after 30 days", 
   assert.equal(isExpired(d("c2", "chase", "open"), live, cut), true);      // superseded / wait resolved
   assert.equal(isExpired(d("t3", "task", "open", "2026-10-01T00:00:00Z"), live, cut), true);
 });
+
+// ---- tidy-ups: which duplicate survives a merge ----
+import { pickKeeper } from "../lib/hygiene";
+test("the Asana-linked task survives a merge, then the one with more history, then the older", () => {
+  const t = (id: string, asana_gid: string | null, history: number, created_at: string) => ({ id, asana_gid, history, created_at });
+  assert.equal(pickKeeper(t("a", null, 9, "2026-01-01"), t("b", "123", 0, "2026-11-01")).id, "b");
+  assert.equal(pickKeeper(t("a", "1", 2, "2026-01-01"), t("b", "2", 5, "2026-11-01")).id, "b");
+  assert.equal(pickKeeper(t("a", null, 3, "2026-11-01"), t("b", null, 3, "2026-01-01")).id, "b");
+});
+
+import { planMerges } from "../lib/proposalmerge";
+test("planMerges: repeats fold into the keeper, covered groups go to the task, unknown ids and reuse are dropped", () => {
+  const pend = new Set(["p1", "p2", "p3", "p4", "p5", "p6"]);
+  const tasks = new Set(["t1"]);
+  const ops = planMerges({
+    groups: [
+      { keep_id: "p1", duplicate_ids: ["p2", "p2", "p1", "zz"], reason: "same" },
+      { keep_id: "p2", duplicate_ids: ["p3"], reason: "p2 already used" },
+      { keep_id: "p4", duplicate_ids: ["p5"], reason: "covered group" },
+    ],
+    covered: [{ proposal_id: "p5", task_id: "t1", reason: "task exists" }, { proposal_id: "p6", task_id: "nope", reason: "bad task" }],
+  }, pend, tasks);
+  const by = Object.fromEntries(ops.map((o) => [o.id, o]));
+  assert.equal(by.p2.into_proposal, "p1");
+  assert.equal(by.p1, undefined);
+  assert.equal(by.p3, undefined);
+  assert.equal(by.p4.into_task, "t1");
+  assert.equal(by.p5.into_task, "t1");
+  assert.equal(by.p6, undefined);
+  assert.equal(ops.length, 3);
+});

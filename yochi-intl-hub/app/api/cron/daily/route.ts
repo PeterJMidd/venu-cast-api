@@ -17,6 +17,8 @@ import { runDailyImprovement } from "@/lib/dailyimprove";
 import { runLearning } from "@/lib/learning";
 import { chaseWaits } from "@/lib/waits";
 import { expireDrafts } from "@/lib/outbox";
+import { findTidyUps } from "@/lib/hygiene";
+import { mergeProposals } from "@/lib/proposalmerge";
 import { buildPack } from "@/lib/pnl";
 import { generateBriefing, mondayOf } from "@/lib/briefing";
 import { buildGroupReview, buildMarketReview, reviewableMarkets } from "@/lib/review";
@@ -166,6 +168,19 @@ export async function GET(req: Request) {
       (stats as Record<string, number>).rules_learned = lr.new_rules;
     } catch (e) {
       console.error("[daily] learning", e instanceof Error ? e.message : e);
+    }
+    // task tidy-ups (duplicates, wrong market, missing stream/date, owner outside the team split) -> Decisions
+    try {
+      (stats as Record<string, number>).tidy_ups = (await findTidyUps(db)).proposed;
+    } catch (e) {
+      console.error("[daily] tidy-ups", e instanceof Error ? e.message : e);
+    }
+    // the same work raised in several emails: fold repeat proposals into one, and into tasks that already cover them
+    try {
+      const pm = await mergeProposals(db);
+      (stats as Record<string, number>).proposals_folded = pm.into_proposal + pm.into_task;
+    } catch (e) {
+      console.error("[daily] proposal merge", e instanceof Error ? e.message : e);
     }
     // chase drafts for advisers / partners that have gone quiet (drafts only - never sent)
     try {
