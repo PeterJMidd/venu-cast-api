@@ -331,3 +331,10 @@ test("document folding: folded findings leave the queue but never count as a per
   assert.equal(isFolded({ decision: null }), false);
   assert.equal(decidedAt(d), null);
 });
+
+import { bulkReady } from "../lib/recommend";
+test("recommendations: only high-confidence ones are offered for one-click selection", () => {
+  assert.equal(bulkReady({ confidence: "high" }), true);
+  assert.equal(bulkReady({ confidence: "medium" }), false);
+  assert.equal(bulkReady(null), false);
+});

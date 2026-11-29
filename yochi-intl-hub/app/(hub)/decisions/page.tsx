@@ -84,6 +84,15 @@ export default function DecisionsPage() {
           <div className="flex flex-wrap items-center gap-2 rounded-lg bg-gray-50 px-3 py-1.5 text-xs">
             <label className="flex items-center gap-1"><input type="checkbox" checked={n === selectable.length && n > 0}
               onChange={(e) => setPicked(e.target.checked ? new Set(selectable.map((i) => i.key)) : new Set())} /> Select all shown ({selectable.length})</label>
+            {!confirm && !progress && (() => {
+              // the Hub's clear-cut recommendations, selectable in one click (each still needs Accept / Dismiss and a confirm)
+              const yes = selectable.filter((i) => i.rec?.confidence === "high" && i.rec.action === "accept");
+              const no = selectable.filter((i) => i.rec?.confidence === "high" && i.rec.action === "keep");
+              return <>
+                {yes.length > 0 && <button onClick={() => setPicked(new Set(yes.map((i) => i.key)))} className="btn-ghost py-0 text-[11px]">Select {yes.length} the Hub would accept</button>}
+                {no.length > 0 && <button onClick={() => setPicked(new Set(no.map((i) => i.key)))} className="btn-ghost py-0 text-[11px]">Select {no.length} the Hub would set aside</button>}
+              </>;
+            })()}
             {n > 0 && !confirm && !progress && <>
               <span className="text-gray-500">{n} selected</span>
               <button onClick={() => setConfirm("accept")} className="btn-primary py-0 text-[11px]">Accept selected</button>
@@ -112,6 +121,12 @@ export default function DecisionsPage() {
                     {i.due && <span className={`ml-1 ${late ? "font-semibold text-red-600" : ""}`}>· {late ? "was due" : "due"} {format(parseISO(i.due), "d MMM yyyy")}</span>}</div>
                   <div className="text-sm font-medium">{i.title}</div>
                   {i.detail && <div className="line-clamp-2 text-xs text-gray-600" title={i.detail}>{i.detail}</div>}
+                  {i.rec && !done[i.key] && (
+                    <div className={`mt-0.5 text-[11px] ${i.rec.action === "accept" ? "text-emerald-800" : "text-gray-600"}`}>
+                      <b>Hub suggests {i.rec.action === "accept" ? (i.inline?.accept ?? "accept").toLowerCase() : (i.inline?.keep ?? "set aside").toLowerCase()}</b>
+                      {i.rec.confidence !== "high" && <span className="text-gray-500"> ({i.rec.confidence} confidence)</span>}: {i.rec.reason}
+                    </div>
+                  )}
                 </div>
                 <div className="ml-7 flex shrink-0 flex-wrap items-center gap-1 sm:ml-0 sm:pt-3">
                   {done[i.key] ? <span className="text-[11px] text-emerald-700">✓ {done[i.key]}</span> : <>
