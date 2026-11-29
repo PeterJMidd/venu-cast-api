@@ -208,3 +208,16 @@ test("a partner is not chased for something it owes before it falls due", () => 
   assert.equal(firstChase("2026-11-29", "2026-11-29", "2027-02-19", false), "2026-12-04");  // adviser work due Feb: normal 5 business days
   assert.equal(firstChase("2026-11-24", "2026-11-29", "2026-12-01", false), "2026-11-27");  // internal: normal gap
 });
+
+// ---- outbox: which drafts expire ----
+import { isExpired } from "../lib/outbox";
+test("drafts expire when their task closes, their wait ends, or after 30 days", () => {
+  const live = new Set<string | null>(["c1"]);
+  const cut = "2026-10-30T00:00:00Z";
+  const d = (id: string, kind: string, task_status: string | null, created_at = "2026-11-28T00:00:00Z") => ({ id, kind, created_at, task_status });
+  assert.equal(isExpired(d("t1", "task", "open"), live, cut), false);
+  assert.equal(isExpired(d("t2", "task", "done"), live, cut), true);
+  assert.equal(isExpired(d("c1", "chase", "open"), live, cut), false);     // its wait is still open
+  assert.equal(isExpired(d("c2", "chase", "open"), live, cut), true);      // superseded / wait resolved
+  assert.equal(isExpired(d("t3", "task", "open", "2026-10-01T00:00:00Z"), live, cut), true);
+});

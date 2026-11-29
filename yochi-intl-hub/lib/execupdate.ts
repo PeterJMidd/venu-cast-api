@@ -42,6 +42,7 @@ export async function gatherExec(db: Db) {
   const { data: hubClosed } = await db.from("completion_checks").select("evidence,actions(title)").eq("status", "auto_closed").gte("created_at", since).limit(20);
   const { count: looksDone } = await db.from("completion_checks").select("id", { count: "exact", head: true }).eq("status", "pending");
   const { data: waits } = await db.from("waits").select("party_type,party_name,waiting_for,since,chases,status,actions(title)").neq("status", "resolved").order("since").limit(200);
+  const { data: outbox } = await db.from("email_drafts").select("kind,created_at").eq("status", "draft").limit(1000);
   const { data: learned } = await db.from("learned_rules").select("rule,scope").eq("source", "learned").eq("status", "active").gte("created_at", since).limit(10);
   const count = <T,>(rows: T[] | null, key: (r: T) => string) => (rows ?? []).reduce<Record<string, number>>((a, r) => { const k = key(r); a[k] = (a[k] ?? 0) + 1; return a; }, {});
   return {
@@ -63,6 +64,8 @@ export async function gatherExec(db: Db) {
       documents_read: reviews?.length ?? 0, document_updates_proposed: (reviews ?? []).reduce((a, r) => a + ((r.findings ?? []) as unknown[]).length, 0),
       emails_captured: mails?.length ?? 0, relevant_emails: (mails ?? []).filter((m) => m.relevance).length },
     learned_yesterday: (learned ?? []).map((r) => r.rule),
+    drafts_ready_to_send: { total: outbox?.length ?? 0, chases: (outbox ?? []).filter((d) => d.kind === "chase").length,
+      older_than_3_days: (outbox ?? []).filter((d) => d.created_at < new Date(now - 3 * DAY).toISOString()).length },
     waiting_on_others: (() => { const w = (waits ?? []) as unknown as { party_type: string; party_name: string; waiting_for: string; since: string; chases: number; status: string; actions: { title: string } | null }[];
       const row = (x: (typeof w)[number]) => ({ who: x.party_name, for: x.waiting_for.slice(0, 160), task: x.actions?.title, since: x.since, chases: x.chases });
       return { external: w.filter((x) => x.party_type === "external").length, escalate: w.filter((x) => x.status === "escalate").map(row),
@@ -132,6 +135,7 @@ export function renderExec(f: ExecFacts, w: z.infer<typeof Write>, site: string)
   <p style="font-size:12px;color:#444;margin:4px 0">Plans refreshed ${f.hub_overnight.agent_runs["propose:done"] ?? 0} · "Do it" runs ${f.hub_overnight.agent_runs["execute:done"] ?? 0} · email drafts prepared ${f.hub_overnight.email_drafts_prepared} · documents read ${f.hub_overnight.documents_read} (${f.hub_overnight.document_updates_proposed} updates proposed) · emails captured ${f.hub_overnight.emails_captured} (${f.hub_overnight.relevant_emails} relevant) · deadlines verified ${esc(f.deadlines_verified)} · decisions waiting ${f.decisions_waiting}</p>
   ${f.closed_by_hub_on_evidence.length || f.tasks_that_look_done_awaiting_a_yes ? `<p style="font-size:12px;color:#444;margin:4px 0"><b>Closed by the Hub on evidence:</b> ${f.closed_by_hub_on_evidence.length ? f.closed_by_hub_on_evidence.map((c) => esc(c.task ?? "")).join("; ") : "none"}${f.tasks_that_look_done_awaiting_a_yes ? ` · ${f.tasks_that_look_done_awaiting_a_yes} more look done and wait for your yes in Decisions` : ""}</p>` : ""}
   ${f.waiting_on_others.external || f.waiting_on_others.internal.length ? `<p style="font-size:12px;color:#444;margin:4px 0"><b>Waiting on others:</b> ${f.waiting_on_others.external} with advisers/partners${f.waiting_on_others.escalate.length ? ` (${f.waiting_on_others.escalate.length} silent after 3 chases: ${f.waiting_on_others.escalate.map((x) => esc(x.who)).join(", ")})` : ""}${f.waiting_on_others.internal.length ? `; waiting on Yo-Chi people: ${f.waiting_on_others.internal.map((x) => `${esc(x.who)} - ${esc(x.for)} (since ${x.since})`).join("; ")}` : ""}. <a href="${site}/waiting">Waiting page</a></p>` : ""}
+  ${f.drafts_ready_to_send.total ? `<p style="font-size:12px;color:#444;margin:4px 0"><b>Outbox:</b> ${f.drafts_ready_to_send.total} draft${f.drafts_ready_to_send.total === 1 ? "" : "s"} ready to send (${f.drafts_ready_to_send.chases} chase${f.drafts_ready_to_send.chases === 1 ? "" : "s"}${f.drafts_ready_to_send.older_than_3_days ? `, ${f.drafts_ready_to_send.older_than_3_days} waiting over 3 days` : ""}). <a href="${site}/outbox">Open the Outbox</a></p>` : ""}
   ${f.learned_yesterday.length ? `<p style="font-size:12px;color:#444;margin:4px 0"><b>Learned from yesterday's corrections</b> (now followed on every plan and draft):</p><ul style="font-size:12px;color:#444;margin:0 0 4px 18px;padding:0">${f.learned_yesterday.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
   <p style="font-size:13px;margin-top:12px"><a href="${site}/decisions">Open Decisions</a> · <a href="${site}/board">Board report</a> · <a href="${site}/execute">Execution</a></p>`);
 }
