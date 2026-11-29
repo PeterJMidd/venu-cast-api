@@ -10,6 +10,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
+import { selectAll } from "./pages";
 import { rulesFor } from "./learning";
 import type { sbAdmin } from "./supabase/server";
 import { graphToken } from "./mail";
@@ -74,9 +75,10 @@ export async function inventorySources(db: Db, opts: { reviewSince?: string } = 
         url = j["@odata.nextLink"] ?? null;
       }
     }
-    const { data: known } = await db.from("source_files").select("item_id,ctag,review_status,deleted_at");
-    const byId = new Map((known ?? []).map((k) => [k.item_id, k]));
-    const firstRun = !known?.length;
+    const known = await selectAll<{ item_id: string; ctag: string | null; review_status: string; deleted_at: string | null }>((a, b) =>
+      db.from("source_files").select("item_id,ctag,review_status,deleted_at").order("item_id").range(a, b));   // 1,800+ files: page past the 1,000-row cap
+    const byId = new Map(known.map((k) => [k.item_id, k]));
+    const firstRun = !known.length;
     const since = opts.reviewSince ? Date.parse(opts.reviewSince) : 0;
     let added = 0, changed = 0;
     const now = new Date().toISOString();
@@ -101,7 +103,7 @@ export async function inventorySources(db: Db, opts: { reviewSince?: string } = 
     }
     // files that have gone (moved or deleted)
     const live = new Set(files.map((f) => f.id));
-    const gone = (known ?? []).filter((k) => !live.has(k.item_id) && !k.deleted_at).map((k) => k.item_id);
+    const gone = known.filter((k) => !live.has(k.item_id) && !k.deleted_at).map((k) => k.item_id);
     for (let i = 0; i < gone.length; i += 300) await db.from("source_files").update({ deleted_at: now }).in("item_id", gone.slice(i, i + 300));
     await db.from("source_runs").update({ finished_at: new Date().toISOString(), files: files.length, new_files: added, changed, removed: gone.length }).eq("id", run!.id);
     return { files: files.length, added, changed, removed: gone.length, driveId: drive.id };

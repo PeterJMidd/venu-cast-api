@@ -17,6 +17,10 @@
       "schedule": "*/5 * * * *"
     },
     {
+      "path": "/api/cron/steps",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/cron/agents",
       "schedule": "*/5 * * * *"
     },

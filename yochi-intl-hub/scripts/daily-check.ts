@@ -44,6 +44,13 @@ const since = new Date(Date.now() - 26 * 3600_000).toISOString();
   const bad = health.filter((c) => c.status !== "ok");
   console.log(`== HEALTH: ${bad.length ? `${bad.length} to look at` : "everything running"}`);
   for (const c of bad) console.log(`  ${c.status === "fail" ? "PROBLEM" : "check"} ${c.area} / ${c.name}: ${c.detail}`);
+  // the morning job's heavy work runs as queued steps: how long each took and what it did
+  const { data: lastDay } = await db.from("daily_steps").select("run_date").order("run_date", { ascending: false }).limit(1).maybeSingle();
+  if (lastDay) {
+    const { data: steps } = await db.from("daily_steps").select("step,status,started_at,finished_at,error,stats").eq("run_date", lastDay.run_date).order("seq");
+    console.log(`== MORNING STEPS ${lastDay.run_date}`);
+    for (const st of steps ?? []) console.log(`  ${st.status.padEnd(8)} ${st.step.padEnd(14)} ${st.started_at && st.finished_at ? Math.round((Date.parse(st.finished_at) - Date.parse(st.started_at)) / 1000) + "s" : ""} ${st.error ? "ERROR " + st.error.slice(0, 150) : JSON.stringify(st.stats ?? {})}`);
+  }
 
   const [{ data: risky }, { data: people }, { data: open }, { data: lr }, { data: ro }, { count: dirty }] = await Promise.all([
     db.from("actions").select("title,due_date,risk,risk_note,risk_next_step,risk_since,assignee_id").in("risk", ["at_risk", "late"]).not("status", "in", "(done,cancelled)").order("due_date").limit(300),

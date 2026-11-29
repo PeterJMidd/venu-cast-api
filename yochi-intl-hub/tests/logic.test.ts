@@ -426,3 +426,27 @@ test("Word fallback: paragraphs become lines, entities decoded", () => {
   const xml = '<w:p><w:r><w:t>Clause 6.13 &amp; OA 1.23</w:t></w:r></w:p><w:p><w:r><w:t>Guarantee</w:t></w:r><w:tab/><w:r><w:t>capped</w:t></w:r></w:p>';
   assert.equal(xmlText(xml, /<\/w:p>/g), "Clause 6.13 & OA 1.23\nGuarantee\tcapped");
 });
+
+import { stepsFor, dayStatus, DAILY } from "../lib/stepsplan";
+test("morning steps: daily list, packs on the 10th, reviews on the 12th, briefing on Mondays", () => {
+  const plain = stepsFor("2026-12-02", ["SG"], ["SG", "UK"]);   // a Wednesday
+  assert.deepEqual(plain.map((s) => s.step), DAILY.map((d) => d.step));
+  assert.ok(stepsFor("2026-12-10", ["SG", "UK"], []).some((s) => s.step === "pack:UK"));
+  const twelfth = stepsFor("2026-12-12", [], ["SG", "UK"]).map((s) => s.step);
+  assert.deepEqual(twelfth.slice(-3), ["review:SG", "review:UK", "review:group"]);
+  assert.equal(stepsFor("2026-11-30", [], []).at(-1)!.step, "briefing");   // Monday
+  assert.equal(stepsFor("2026-11-30", [], []).findIndex((s) => s.step === "learning") < stepsFor("2026-11-30", [], []).findIndex((s) => s.step === "improvement"), true);
+});
+test("morning steps: a day is judged on its own steps and must finish by 11am", () => {
+  const row = (step: string, status: string, run_date = "2026-11-30") => ({ id: 1, run_date, seq: 1, step, status, attempts: 1, started_at: null, finished_at: null, error: status === "failed" ? "boom" : null, stats: null });
+  assert.equal(dayStatus([row("learning", "done"), row("tidy", "pending")], "2026-11-30", 9).status, "ok");
+  assert.equal(dayStatus([row("learning", "done"), row("tidy", "pending")], "2026-11-30", 11).status, "fail");
+  assert.equal(dayStatus([row("learning", "done"), row("tidy", "failed")], "2026-11-30", 9).status, "warn");
+  // yesterday's leftovers don't count against today
+  assert.equal(dayStatus([row("tidy", "skipped", "2026-11-29"), row("tidy", "done")], "2026-11-30", 12).status, "ok");
+  // at 7am, before today's run, yesterday's finished day is fine
+  assert.equal(dayStatus([row("tidy", "done", "2026-11-29")], "2026-11-30", 7).status, "ok");
+  assert.equal(dayStatus([], "2026-11-30", 7).status, "ok");
+  assert.equal(dayStatus([], "2026-11-30", 9).status, "warn");
+  assert.equal(dayStatus([row("tidy", "done", "2026-11-29")], "2026-11-30", 10).status, "warn");   // today's never queued
+});

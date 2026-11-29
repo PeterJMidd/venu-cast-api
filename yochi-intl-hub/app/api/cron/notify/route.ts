@@ -23,6 +23,7 @@ export async function GET(req: Request) {
   for (const r of (queue ?? []) as unknown as Row[]) byUser.set(r.user_id, [...(byUser.get(r.user_id) ?? []), r]);
 
   let sent = 0;
+  const sendErrors: string[] = [];
   const active = byUser.size ? await signedInIds(db) : new Set<string>();
   for (const rows of byUser.values()) {
     const p = rows[0].profiles;
@@ -42,12 +43,14 @@ export async function GET(req: Request) {
         sent++;
       } catch (e) {
         console.error("notify", p.email, e);
+        sendErrors.push(e instanceof Error ? e.message : String(e));
         continue; // leave unsent, retry next run
       }
     }
     await db.from("notify_outbox").update({ sent_at: new Date().toISOString() }).in("id", ids);
   }
   console.log("[cron/notify] done", { people: byUser.size, sent });
-  await heartbeat(db, "notify", { ok: !qErr, error: qErr?.message ?? null, stats: { people: byUser.size, sent } });
+  const errs = [qErr?.message, ...sendErrors.map((m) => `sending failed: ${m}`)].filter(Boolean);
+  await heartbeat(db, "notify", { ok: errs.length === 0, error: errs.join(" | ") || null, stats: { people: byUser.size, sent, send_failures: sendErrors.length } });
   return NextResponse.json({ ok: true, people: byUser.size, sent });
 }
