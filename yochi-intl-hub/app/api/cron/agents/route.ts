@@ -3,6 +3,7 @@ import { cronOk } from "@/lib/auth";
 import { processQueue } from "@/lib/agentqueue";
 import { processKnowledgeQueue } from "@/lib/knowledgegen";
 import { processObligationQueue } from "@/lib/obligationverify";
+import { processSourceQueue } from "@/lib/sourcesync";
 import { sbAdmin } from "@/lib/supabase/server";
 
 export const fetchCache = "force-no-store";
@@ -20,6 +21,8 @@ export async function GET(req: Request) {
   // compliance-date checks cut off the same way: queue again (once)
   await db.from("obligation_verifications").update({ status: "failed", error: "Timed out", finished_at: new Date().toISOString() })
     .eq("status", "running").lt("started_at", stale);
-  const [n, k, v] = await Promise.all([processQueue(db), processKnowledgeQueue(db), processObligationQueue(db)]);
-  return NextResponse.json({ ok: true, ran: n, playbooks: k, compliance_checks: v });
+  // documents stuck "reviewing" for 20+ minutes were cut off: try again
+  await db.from("source_files").update({ review_status: "changed" }).in("review_status", ["queued", "reviewing"]).lt("reviewed_at", stale);
+  const [n, k, v, d] = await Promise.all([processQueue(db), processKnowledgeQueue(db), processObligationQueue(db), processSourceQueue(db, 3).catch(() => 0)]);
+  return NextResponse.json({ ok: true, ran: n, playbooks: k, compliance_checks: v, documents: d });
 }

@@ -31,7 +31,7 @@ export function useDecisions(enabled = true) {
     enabled,
     queryFn: async (): Promise<Decision[]> => {
       const s = sb();
-      const [ov, fv, lt, ev, wht, props, mk, ct] = await Promise.all([
+      const [ov, fv, lt, ev, wht, props, mk, ct, srcs] = await Promise.all([
         must(s.from("obligation_verifications").select("id,market_id,created_at,status,findings").eq("status", "done")),
         must(s.from("fee_verifications").select("id,market_id,created_at,status,findings,document_title,executed").eq("status", "done")),
         must(s.from("late_payment_terms").select("market_id,rate_basis,rate_pct,clause_ref").eq("status", "proposed")),
@@ -40,6 +40,7 @@ export function useDecisions(enabled = true) {
         must(s.from("proposals").select("id,market_id,title,reason,suggested_due,priority").eq("status", "pending").limit(300)),
         must(s.from("markets").select("id,name").eq("confirmed", false)),
         must(s.from("contacts").select("id,full_name,organisation,email,role_title,notes,contact_markets(market_id)").eq("approved", false).limit(200)),
+        must(s.from("source_reviews").select("id,market_id,file_name,findings,created_at").order("created_at", { ascending: false }).limit(500)),
       ]);
       const out: Decision[] = [];
       for (const r of latestPer(ov as { id: string; market_id: string | null; created_at: string; findings: Finding[] }[])) {
@@ -95,6 +96,15 @@ export function useDecisions(enabled = true) {
         out.push({ key: `ct:${c.id}`, type: "contact", group: "Suggested contacts", title: `${c.full_name}${c.organisation ? `, ${c.organisation}` : ""}${c.email ? ` <${c.email}>` : ""}`,
           detail: [c.role_title, c.notes].filter(Boolean).join(" · ") || "From an email signature", market_id: c.contact_markets?.[0]?.market_id ?? null, due: null, rank: 90, href: "/contacts",
           inline: { api: "/api/admin/contacts/decide", run_id: "", finding_id: c.id, accept: "Approve", keep: "Not relevant" } });
+      const KIND_LABEL: Record<string, string> = { obligation: "Add deadline", action: "Create task", issue: "Raise issue", fee_check: "Re-check fees", market: "Update market", contact: "Add contact", knowledge: "Add to knowledge" };
+      for (const r of srcs as { id: string; market_id: string | null; file_name: string; findings: { id: string; kind: string; title: string; detail: string; due: string; severity: string; decision: string | null }[] }[])
+        for (const f of r.findings ?? []) {
+          if (f.decision) continue;
+          out.push({ key: `src:${f.id}`, type: "source", group: "From documents", title: `${KIND_LABEL[f.kind] ?? f.kind}: ${f.title}`, detail: `${f.detail} (${r.file_name})`,
+            market_id: r.market_id, due: /^\d{4}-\d{2}-\d{2}$/.test(f.due) ? f.due : null,
+            rank: f.severity === "critical" ? 5 : f.severity === "high" ? 30 : 55, href: "/documents",
+            inline: { api: "/api/admin/source/decide", run_id: r.id, finding_id: f.id, accept: KIND_LABEL[f.kind] ?? "Accept", keep: "Set aside" } });
+        }
       return out.sort((a, b) => a.rank - b.rank || (a.due ?? "9999").localeCompare(b.due ?? "9999"));
     },
   });

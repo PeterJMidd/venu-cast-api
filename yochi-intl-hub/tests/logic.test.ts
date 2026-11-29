@@ -135,3 +135,18 @@ test("partner-delivered items are marked as owed to us; our own filings are not"
   const c = finding("Form 941 quarterly payroll return", "quarterly"); assert.equal(tidyFinding(c), false); assert.equal(c.official.owed_by, undefined);
   const d = { ...finding("Weekly report", "monthly"), decision: "accept" }; assert.equal(tidyFinding(d), false);
 });
+
+// ---- task comments to Asana: tagged people become real Asana mentions ----
+import { commentHtml } from "../lib/asanacomments";
+test("comment with mentions becomes Asana rich text", () => {
+  const h = commentHtml("Peter Middleton", "Thanks @Hollie Wang - can you and @Steven Thompson lodge the S45 by 15 Dec?", [{ gid: "111", name: "Hollie Wang" }, { gid: "222", name: "Steven Thompson" }]);
+  assert.equal(h, '<body><strong>[Hub] Peter Middleton:</strong> Thanks <a data-asana-gid="111"/> - can you and <a data-asana-gid="222"/> lodge the S45 by 15 Dec?</body>');
+});
+test("comment text is escaped and untagged @ text is left alone", () => {
+  const h = commentHtml("A&B <x>", "fees < 5% & @nobody", []);
+  assert.equal(h, "<body><strong>[Hub] A&amp;B &lt;x&gt;:</strong> fees &lt; 5% &amp; @nobody</body>");
+});
+test("longer names win over shorter overlapping ones; bad ids are ignored", () => {
+  const h = commentHtml("P", "@Ann Lee and @Ann", [{ gid: "1", name: "Ann" }, { gid: "2", name: "Ann Lee" }, { gid: "x<y", name: "Bad" }]);
+  assert.equal(h, '<body><strong>[Hub] P:</strong> <a data-asana-gid="2"/> and <a data-asana-gid="1"/></body>');
+});

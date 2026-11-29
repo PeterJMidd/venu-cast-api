@@ -73,6 +73,13 @@ function newestPart(text: string) {
   return `${clean.slice(0, cut).trim()}\n\n--- earlier in the thread ---\n${clean.slice(cut).trim()}`.slice(0, 6000);
 }
 
+// An email received more than 3 days before it reaches the Hub is HISTORY (e.g. the six-month
+// backfill): it is recorded and linked, but nothing acts on the past - no task is created (not even
+// for Janine), no comment is posted on a task, and work is only proposed if it still looks outstanding.
+const HISTORY_DAYS = 3;
+const isHistory = (m: Mail) => !!m.received && Date.now() - Date.parse(m.received) > HISTORY_DAYS * 86400_000;
+const HISTORY_NOTE = `\n\nSOME OF THESE ARE HISTORICAL EMAILS (marked HISTORY, received days or months ago) being added to the Hub's record. For a HISTORY email, only fill new_action when the work is plausibly STILL OUTSTANDING today, given the open actions and the time that has passed; otherwise leave it null. Its update_text should say what happened and when (kept as a record, not posted).`;
+
 const SKIP = (m: Mail) =>
   /^peterm@yochi\.com\.au$/i.test(m.from) ||
   /no-?reply|donotreply|notifications?@|mailer-daemon|hubspot|mailchimp|newsletter/i.test(m.from) ||
@@ -193,11 +200,12 @@ export async function scanEmailDrop(db: Db) {
   const knownContacts = new Set((contacts ?? []).map((c) => (c.email ?? "").toLowerCase()));
   const client = new Anthropic();
 
-  for (let i = 0; i < mails.length; i += BATCH) {
-    const batch = mails.slice(i, i + BATCH);
+  const groups: [Mail[], boolean][] = [[mails.filter((m) => !isHistory(m)), false], [mails.filter(isHistory), true]];
+  for (const [list, history] of groups) for (let i = 0; i < list.length; i += BATCH) {
+    const batch = list.slice(i, i + BATCH);
     const prompt = `MARKETS: ${marketList}\nTEAM: ${team}\nTODAY: ${new Date().toISOString().slice(0, 10)}\n\nOPEN ACTIONS (id | market | title):\n${actionList}\n\nEMAILS:\n` +
-      batch.map((m, k) => `--- EMAIL ${k}\nFrom: ${m.from}\nTo: ${m.to}\nCc: ${m.cc}\nReceived: ${m.received}\nSubject: ${m.subject}\n\n${m.text}`).join("\n\n") +
-      `\n\nReturn one result per email, with index matching the EMAIL number.`;
+      batch.map((m, k) => `--- EMAIL ${k}${history ? " (HISTORY)" : ""}\nFrom: ${m.from}\nTo: ${m.to}\nCc: ${m.cc}\nReceived: ${m.received}\nSubject: ${m.subject}\n\n${m.text}`).join("\n\n") +
+      `\n\nReturn one result per email, with index matching the EMAIL number.${history ? HISTORY_NOTE : ""}`;
     let results: z.infer<typeof Triage>["results"] = [];
     try {
       const res = await client.beta.messages.parse({
@@ -227,14 +235,14 @@ export async function scanEmailDrop(db: Db) {
         const validAction = r?.update_action_id && actions?.some((a) => a.id === r.update_action_id) ? r.update_action_id : null;
         const { data: item } = await db.from("email_items").insert({
           mailbox, graph_id: m.id, from_address: m.from, subject: m.subject, received_at: m.received || null,
-          web_link: m.webLink, snippet: m.text.slice(0, 500), summary: r?.summary ?? null, market_id: mk,
+          web_link: m.webLink, snippet: m.text.slice(0, 500), summary: r?.summary ? `${r.summary}${history && r.update_text ? ` (${r.update_text})` : ""}` : null, market_id: mk,
           suggested_market: r?.new_market_name ?? null, relevance: r?.relevant ? 1 : 0, action_id: validAction,
           status: !r?.relevant ? "dismissed" : validAction ? "actioned" : r.new_action ? "new" : "info",
         }).select("id").single();
 
         if (r?.relevant) {
           outcome = "info";
-          if (validAction && r.update_text) {
+          if (validAction && r.update_text && !history) {
             const when = new Date(m.received || m.created).toLocaleString("en-AU", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Australia/Melbourne" });
             await db.from("comments").insert({
               action_id: validAction, author_text: `Email from ${m.from}`,
@@ -250,7 +258,7 @@ export async function scanEmailDrop(db: Db) {
             const stream = ["setup", "agreements", "tax", "accounting", "statutory", "commercial"].includes(r.new_action.stream ?? "") ? r.new_action.stream : null;
             const priority = ["low", "normal", "high", "urgent"].includes(r.new_action.priority) ? r.new_action.priority : "normal";
             // a request from Janine becomes an action straight away; other requests wait in the Email inbox
-            if (JANINE.test(m.from)) {
+            if (JANINE.test(m.from) && !history) {
               const { data: a } = await db.from("actions").insert({
                 title: r.new_action.title, description: `${r.new_action.description}\n\nFrom email: ${r.summary}`, market_id: mk, stream,
                 assignee_id: owner?.id ?? null, due_date: due, priority, source: "email", source_ref: m.webLink || null, requested_by: "Janine",
@@ -259,7 +267,7 @@ export async function scanEmailDrop(db: Db) {
             }
             await db.from("proposals").insert({
               email_item_id: item.id, market_id: mk, stream, title: r.new_action.title, description: r.new_action.description,
-              suggested_assignee_id: owner?.id ?? null, suggested_due: due, priority, reason: r.summary,
+              suggested_assignee_id: owner?.id ?? null, suggested_due: due, priority, reason: history ? `From email history (${(m.received || m.created).slice(0, 10)}): ${r.summary}` : r.summary,
               ...(newActionId ? { status: "approved", action_id: newActionId, decided_at: new Date().toISOString() } : {}),
             });
             if (newActionId && !validAction) await db.from("email_items").update({ action_id: newActionId, status: "actioned" }).eq("id", item.id);

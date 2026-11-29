@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { sb } from "@/lib/supabase/client";
+import MentionBox from "./MentionBox";
 import { must, useComments, useInvalidate, useMarkets, useMe, useProfiles } from "@/lib/hooks";
 import { STREAMS, fmtDate } from "@/lib/format";
 import type { Action } from "@/lib/types";
@@ -47,7 +48,6 @@ function Editor({ action }: { action: Action }) {
   const { data: comments = [] } = useComments(action.id);
   const invalidate = useInvalidate();
   const [a, setA] = useState(action);
-  const [note, setNote] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const canEdit = me?.role === "admin" || me?.role === "member";
@@ -71,12 +71,6 @@ function Editor({ action }: { action: Action }) {
     }
   }
 
-  async function addComment() {
-    if (!note.trim() || !me) return;
-    await must(sb().from("comments").insert({ action_id: a.id, author_id: me.id, body: note.trim() }));
-    setNote("");
-    await invalidate("comments");
-  }
 
   const set = <K extends keyof Action>(k: K, v: Action[K]) => setA({ ...a, [k]: v });
   const who = (id: string | null, text: string | null) =>
@@ -149,16 +143,32 @@ function Editor({ action }: { action: Action }) {
           {comments.map((c) => (
             <div key={c.id} className="rounded-lg bg-gray-50 p-2 text-sm">
               <div className="mb-0.5 text-[11px] text-gray-500">{who(c.author_id, c.author_text)} · {fmtDate(c.created_at.slice(0, 10))}</div>
-              <div className="whitespace-pre-wrap">{c.body}</div>
+              <div className="whitespace-pre-wrap">{withMentions(c.body, (c as { mentions?: { name: string }[] }).mentions ?? [])}</div>
+              {(c as { asana_error?: string | null }).asana_error && !(c as { asana_story_gid?: string | null }).asana_story_gid && <div className="text-[10px] text-amber-700">Not in Asana yet; it will be retried on the next sync.</div>}
             </div>
           ))}
           {comments.length === 0 && <p className="text-xs text-gray-400">No updates yet.</p>}
         </div>
-        <div className="mt-2 flex gap-2">
-          <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add an update (also posted to Asana when linked)" className="input" />
-          <button onClick={addComment} disabled={!note.trim()} className="btn-primary self-end">Post</button>
-        </div>
+        <div className="mt-2"><MentionBox actionId={a.id} linked={!!a.asana_gid} disabled={!me} /></div>
       </div>
     </div>
   );
+}
+
+// the tagged names in a comment, shown as mentions
+function withMentions(body: string, mentions: { name: string }[]) {
+  if (!mentions.length) return body;
+  const names = mentions.map((m) => `@${m.name}`).sort((a, b) => b.length - a.length);
+  // walk the text, cutting out each tagged name (longest first)
+  const out: (string | JSX.Element)[] = [];
+  let rest = body;
+  for (let guard = 0; rest && guard < 200; guard++) {
+    let at = -1, hit = "";
+    for (const n of names) { const i = rest.indexOf(n); if (i >= 0 && (at < 0 || i < at)) { at = i; hit = n; } }
+    if (at < 0) { out.push(rest); break; }
+    if (at > 0) out.push(rest.slice(0, at));
+    out.push(<span key={guard} className="rounded bg-brand-50 px-0.5 font-semibold text-brand-700">{hit}</span>);
+    rest = rest.slice(at + hit.length);
+  }
+  return out;
 }

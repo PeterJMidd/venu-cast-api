@@ -47,6 +47,8 @@ export async function summariseDecisions(db: Db): Promise<DecisionSummary> {
   for (const r of latest((fv ?? []) as { market_id: string | null; created_at: string; executed: boolean | null; findings: (F & { agreement?: { rate_pct?: number | null; amount?: number | null; basis?: string | null } })[] }[]))
     add("Fee terms vs agreements", r.executed === false ? ((r.findings ?? []).some((f) => !f.decision && f.kind !== "match") ? 1 : 0) : (r.findings ?? []).filter((f) => !isFeeNoise(f)).length);
   add("Late-payment terms", terms ?? 0);
+  const { data: srcs } = await db.from("source_reviews").select("findings").limit(1000);
+  add("From documents", (srcs ?? []).reduce((a, r) => a + ((r.findings ?? []) as { decision: string | null }[]).filter((f) => !f.decision).length, 0));
   add("Tasks proposed from email", props ?? 0);
   add("Suggested contacts", contacts ?? 0);
   const rank: Record<string, number> = { critical: 0, high: 1, medium: 2 };

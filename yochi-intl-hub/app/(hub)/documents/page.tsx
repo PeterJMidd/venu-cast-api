@@ -7,6 +7,7 @@ import { must, useDocs, useInvalidate, useMarkets, useMe } from "@/lib/hooks";
 import { fmtDate } from "@/lib/format";
 import { sharepointTarget } from "@/lib/sharepoint";
 import DocLink from "@/components/DocLink";
+import SourceSync from "@/components/SourceSync";
 import { Empty, Modal, Section } from "@/components/ui";
 
 const TYPES = ["agreement", "invoice", "approval", "filing", "certificate", "declaration", "due_diligence", "bank", "board", "corporate", "plan", "correspondence", "other"];
@@ -51,6 +52,10 @@ export default function DocumentsPage() {
           <option value="">All types</option>{TYPES.map((t) => <option key={t} value={t}>{label(t)}</option>)}
         </select>
       </div>
+      <Section title="SharePoint: 1.International Confidential, kept in step">
+        <SourceSync />
+      </Section>
+
       <Section title={`${list.length} document${list.length === 1 ? "" : "s"}`}>
         {list.length === 0 ? <Empty>No documents match.</Empty> : (
           <div className="overflow-x-auto">
