@@ -16,6 +16,8 @@ type Db = ReturnType<typeof sbAdmin>;
 export const SCOPES = ["plans", "drafts", "email_triage", "documents", "compliance", "general"] as const;
 export type Scope = (typeof SCOPES)[number];
 const cut = (s: unknown, n: number) => { const t = String(s ?? ""); return t.length > n ? `${t.slice(0, n)}…` : t; };
+// decisions Claude made on Peter's instruction (bulk triage) - recorded, but never treated as the team's judgement
+export const DELEGATED = /by Claude for /i;
 export const decidedAt = (d: string | null | undefined) => /at (\d{4}-\d{2}-\d{2}T[\d:.]+Z?)$/.exec(d ?? "")?.[1] ?? null;
 
 // ---------------------------------------------------------------- the rules, for prompts
@@ -82,7 +84,7 @@ export async function gatherSignals(db: Db, since: string) {
   const take = (from: string, rows: { market_id: string | null; findings: unknown }[] | null) => {
     for (const r of rows ?? []) for (const f of (r.findings ?? []) as { kind?: string; title?: string; detail?: string; decision?: string | null; official?: { note?: string } }[]) {
       const at = decidedAt(f.decision);
-      if (!at || at < since) continue;
+      if (!at || at < since || DELEGATED.test(f.decision ?? "")) continue;   // calls Claude made for Peter are not lessons
       finding_outcomes.push({ from, market: code(r.market_id), kind: f.kind ?? "", title: cut(f.title, 200), detail: cut(f.detail ?? f.official?.note, 300), decision: cut(f.decision, 60) });
     }
   };
@@ -243,7 +245,7 @@ export async function learningTrend(db: Db) {
   // plans kept as written = agent plans not followed by a person's rewrite (approximation: agent vs edited counts)
   for (const p of plans ?? []) { const s = slot(p.created_at); if (p.source === "edited") s.plans[1]++; else { s.plans[0]++; s.plans[1]++; } }
   for (const r of [...(sr ?? []), ...(ov ?? [])]) for (const f of (r.findings ?? []) as { decision?: string | null }[]) {
-    const at = decidedAt(f.decision); if (!at || at < from) continue;
+    const at = decidedAt(f.decision); if (!at || at < from || DELEGATED.test(f.decision ?? "")) continue;
     const s = slot(at); s.findings[1]++; if (/^accept/i.test(f.decision ?? "")) s.findings[0]++;
   }
   return Object.entries(out).sort(([a], [b]) => a.localeCompare(b)).map(([wk, v]) => ({ week: wk, ...v }));

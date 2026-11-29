@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
-import { proposeRebalance } from "@/lib/workload";
+import { proposeOwners, proposeRebalance } from "@/lib/workload";
 import { sbAdmin } from "@/lib/supabase/server";
 
 export const fetchCache = "force-no-store";
@@ -15,7 +15,7 @@ export async function POST(req: Request) {
   const b = await req.json().catch(() => ({}));
   const db = sbAdmin();
   try {
-    if (b.op === "propose") return NextResponse.json({ ok: true, ...(await proposeRebalance(db)) });
+    if (b.op === "propose") { const r = await proposeRebalance(db); const o = await proposeOwners(db); return NextResponse.json({ ok: true, ...r, proposed: r.proposed + o.proposed }); }
     if (b.op === "capacity") {
       const v = b.value === null || b.value === "" ? null : Math.max(0, Math.min(50, Math.round(Number(b.value))));
       if (v !== null && Number.isNaN(v)) return NextResponse.json({ error: "Bad capacity" }, { status: 400 });
