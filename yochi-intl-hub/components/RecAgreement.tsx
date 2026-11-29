@@ -10,7 +10,7 @@ import { agreementTable } from "@/lib/recoutcome";
 import { Empty } from "@/components/ui";
 
 type O = { source: string; title: string; rec_action: string; rec_confidence: string; rec_reason: string | null; decision: string; agreed: boolean; decided_by: string | null; decided_at: string };
-const SOURCES: [string, string][] = [["document", "Document findings"], ["compliance", "Compliance dates"], ["urgent", "Urgent problems"], ["fee", "Fee terms"], ["contact", "Suggested contacts"], ["all", "All"]];
+const SOURCES: [string, string][] = [["document", "Document findings"], ["compliance", "Compliance dates"], ["urgent", "Urgent problems"], ["fee", "Fee terms"], ["contact", "Suggested contacts"], ["proposal", "Email proposals"], ["all", "All"]];
 const CONF: [string, string][] = [["high", "High"], ["medium", "Medium"], ["low", "Low"], ["all", "All"]];
 
 export function RecAgreement() {
