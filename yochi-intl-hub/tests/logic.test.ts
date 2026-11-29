@@ -306,3 +306,19 @@ test("calendar feed: escaping, 75-octet folding, all-day events", () => {
   assert.ok(ics.startsWith("BEGIN:VCALENDAR\r\n") && ics.endsWith("END:VCALENDAR\r\n"));
   assert.equal(hashToken("abc").length, 64);
 });
+
+import { computeMetrics } from "../lib/metrics";
+test("trends: daily metrics per market and for the whole business", () => {
+  const a = (market_id: string | null, status: string, due_date: string | null, extra: Record<string, unknown> = {}) =>
+    ({ market_id, status, due_date, risk: null, assignee_id: "p", created_at: "2026-11-01T00:00:00Z", completed_at: null, ...extra });
+  const m = computeMetrics("2026-12-10", {
+    actions: [a("SG", "open", "2026-12-01"), a("SG", "open", "2026-12-20", { risk: "at_risk", assignee_id: null }), a(null, "done", null, { completed_at: "2026-12-08T03:00:00Z" }),
+      a("UK", "cancelled", "2026-12-01"), a("UK", "open", null, { created_at: "2026-12-09T00:00:00Z" })],
+    waits: [{ market_id: "SG" }], proposals: [{ market_id: null }], drafts: [], filings: [{ market_id: "UK" }], money: [],
+  });
+  const all = m.get("ALL")!, sg = m.get("SG")!, uk = m.get("UK")!;
+  assert.equal(all.open, 3); assert.equal(all.overdue, 1); assert.equal(all.at_risk, 1); assert.equal(all.unassigned, 1);
+  assert.equal(all.done_7d, 1); assert.equal(all.added_7d, 1); assert.equal(all.proposals_waiting, 1);
+  assert.equal(sg.open, 2); assert.equal(sg.waits_open, 1); assert.equal(sg.money_overdue, 0);
+  assert.equal(uk.open, 1); assert.equal(uk.overdue, 0); assert.equal(uk.overdue_filings, 1);
+});
