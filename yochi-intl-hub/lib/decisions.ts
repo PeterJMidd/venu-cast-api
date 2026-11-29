@@ -13,6 +13,7 @@ export type Decision = {
   key: string; type: string; group: string; title: string; detail: string | null; market_id: string | null;
   due: string | null; rank: number;   // lower = more urgent
   href: string; inline?: { api: string; run_id: string; finding_id: string; accept: string; keep: string };
+  rec?: { action: "accept" | "keep"; confidence: string; reason: string } | null;   // the Hub's recommendation, if it has one
 };
 
 type Finding = { id: string; kind: string; title: string; decision: string | null; hub: { next_due?: string | null } | null;
@@ -39,7 +40,7 @@ export function useDecisions(enabled = true) {
         must(s.from("wht_items").select("org,credit_note,market_id,suggestion,certificate_status").not("suggestion", "is", null).neq("certificate_status", "received").limit(200)),
         must(s.from("proposals").select("id,market_id,title,reason,suggested_due,priority").eq("status", "pending").limit(300)),
         must(s.from("markets").select("id,name").eq("confirmed", false)),
-        must(s.from("contacts").select("id,full_name,organisation,email,role_title,notes,contact_markets(market_id)").eq("approved", false).limit(200)),
+        must(s.from("contacts").select("id,full_name,organisation,email,role_title,notes,rec,contact_markets(market_id)").eq("approved", false).limit(300)),
         must(s.from("source_reviews").select("id,market_id,file_name,findings,created_at").order("created_at", { ascending: false }).limit(500)),
         // tasks the evidence says are finished: waiting for a yes, or closed by the Hub in the last 3 days (to glance at / reopen)
         must(s.from("completion_checks").select("id,status,confidence,evidence,evidence_url,evidence_date,created_at,actions(id,title,market_id,due_date)")
@@ -96,12 +97,12 @@ export function useDecisions(enabled = true) {
           rank: p.priority === "high" || p.priority === "urgent" ? 25 : 55, href: "/inbox" });
       for (const m of mk as { id: string; name: string }[])
         out.push({ key: `mk:${m.id}`, type: "market", group: "Suggested markets", title: `New market mentioned in email: ${m.name}`, detail: null, market_id: null, due: null, rank: 80, href: "/admin" });
-      for (const c of ct as { id: string; full_name: string; organisation: string | null; email: string | null; role_title: string | null; notes: string | null; contact_markets: { market_id: string }[] }[])
+      for (const c of ct as { id: string; full_name: string; organisation: string | null; email: string | null; role_title: string | null; notes: string | null; rec: Decision["rec"]; contact_markets: { market_id: string }[] }[])
         out.push({ key: `ct:${c.id}`, type: "contact", group: "Suggested contacts", title: `${c.full_name}${c.organisation ? `, ${c.organisation}` : ""}${c.email ? ` <${c.email}>` : ""}`,
           detail: [c.role_title, c.notes].filter(Boolean).join(" · ") || "From an email signature", market_id: c.contact_markets?.[0]?.market_id ?? null, due: null, rank: 90, href: "/contacts",
-          inline: { api: "/api/admin/contacts/decide", run_id: "", finding_id: c.id, accept: "Approve", keep: "Not relevant" } });
+          inline: { api: "/api/admin/contacts/decide", run_id: "", finding_id: c.id, accept: "Approve", keep: "Not relevant" }, rec: c.rec ?? null });
       const KIND_LABEL: Record<string, string> = { obligation: "Add deadline", action: "Create task", issue: "Raise issue", fee_check: "Re-check fees", market: "Update market", contact: "Add contact", knowledge: "Add to knowledge" };
-      type SrcRow = { id: string; market_id: string | null; file_name: string; findings: { id: string; kind: string; title: string; detail: string; due: string; severity: string; decision: string | null; fold?: { into?: string } | null }[] };
+      type SrcRow = { id: string; market_id: string | null; file_name: string; findings: { id: string; kind: string; title: string; detail: string; due: string; severity: string; decision: string | null; fold?: { into?: string } | null; rec?: Decision["rec"] }[] };
       // how many other documents raised the same change (folded into this one)
       const raised = new Map<string, number>();
       for (const r of srcs as SrcRow[]) for (const f of r.findings ?? []) if (f.fold?.into) raised.set(f.fold.into, (raised.get(f.fold.into) ?? 0) + 1);
@@ -112,7 +113,7 @@ export function useDecisions(enabled = true) {
           out.push({ key: `src:${f.id}`, type: "source", group: "From documents", title: `${KIND_LABEL[f.kind] ?? f.kind}: ${f.title}`, detail: `${f.detail} (${r.file_name}${also ? `; also raised in ${also} other document${also === 1 ? "" : "s"}` : ""})`,
             market_id: r.market_id, due: /^\d{4}-\d{2}-\d{2}$/.test(f.due) ? f.due : null,
             rank: f.severity === "critical" ? 5 : f.severity === "high" ? 30 : f.severity === "low" ? 85 : 55, href: "/documents",
-            inline: { api: "/api/admin/source/decide", run_id: r.id, finding_id: f.id, accept: KIND_LABEL[f.kind] ?? "Accept", keep: "Set aside" } });
+            inline: { api: "/api/admin/source/decide", run_id: r.id, finding_id: f.id, accept: KIND_LABEL[f.kind] ?? "Accept", keep: "Set aside" }, rec: f.rec ?? null });
         }
       for (const c of done as { id: string; status: string; confidence: string; evidence: string; evidence_date: string | null; actions: { id: string; title: string; market_id: string | null; due_date: string | null } | null }[]) {
         if (!c.actions) continue;
