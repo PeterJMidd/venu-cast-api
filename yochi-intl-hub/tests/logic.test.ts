@@ -350,3 +350,28 @@ test("recommendation agreement: by kind and confidence, with totals", () => {
   assert.deepEqual(t.get("all|high"), { agreed: 2, total: 3 });
   assert.deepEqual(t.get("all|all"), { agreed: 2, total: 4 });
 });
+
+import { domainOf, firmFor, keeperOf, sameperson } from "../lib/contacttidy";
+test("contact tidy: firm by domain, duplicates, which to keep", () => {
+  const firms = [{ id: "ey", email_domains: ["ey.com"] }, { id: "aprio", email_domains: ["aprio.com"] }];
+  assert.equal(firmFor("team@th.ey.com", firms), "ey");
+  assert.equal(firmFor("adam.tucker@aprio.com", firms), "aprio");
+  assert.equal(firmFor("someone@gmail.com", firms), null);
+  assert.equal(domainOf("x@gmail.com"), null);
+  const c = (id: string, full_name: string, extra: Record<string, unknown> = {}) => ({ id, full_name, organisation: null, email: null, phone: null, role_title: null, country: null,
+    handles: null, notes: null, firm_id: null, contact_type: "other", approved: true, created_at: "2026-11-01", ...extra });
+  const a = c("1", "Adam (Aprio)", { firm_id: "aprio" }), b = c("2", "Adam Tucker", { firm_id: "aprio", email: "adam.tucker@aprio.com" });
+  assert.ok(sameperson(a, b));
+  assert.equal(keeperOf(a, b).id, "2");
+  assert.equal(sameperson(c("3", "Adam Smith", { firm_id: "aprio" }), b), null);   // two surnames that differ: different people
+  assert.ok(sameperson(c("4", "Zoë Sum", { email: "Zoe@x.com" }), c("5", "Z Sum", { email: "zoe@x.com" })));
+  assert.equal(sameperson(c("6", "Noel O'Hanlon"), c("7", "Noel Smith")), null);
+});
+
+import { unlinkedDomains } from "../lib/firmsuggest";
+test("suggested firms: only unlinked people with a firm-like domain", () => {
+  const p = (email: string | null, firm_id: string | null = null) => ({ email, firm_id, full_name: "x", organisation: null, role_title: null });
+  const m = unlinkedDomains([p("a@nab.com.au"), p("b@nab.com.au"), p("c@gmail.com"), p(null), p("d@aprio.com", "aprio")]);
+  assert.deepEqual([...m.keys()], ["nab.com.au"]);
+  assert.equal(m.get("nab.com.au")!.length, 2);
+});

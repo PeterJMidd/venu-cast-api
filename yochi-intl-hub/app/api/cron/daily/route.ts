@@ -9,6 +9,8 @@ import { computeInterest } from "@/lib/lateinterest";
 import { runRecharges } from "@/lib/recharges";
 import { runWht } from "@/lib/wht";
 import { refreshFirms } from "@/lib/firms";
+import { findDuplicates } from "@/lib/contacttidy";
+import { suggestFirms } from "@/lib/firmsuggest";
 import { findPartnerContacts } from "@/lib/partnercontacts";
 import { inventorySources } from "@/lib/sourcesync";
 import { summariseDecisions } from "@/lib/decisioncount";
@@ -86,6 +88,8 @@ export async function GET(req: Request) {
     // 2e. firms register: fees from Xero, email frequency
     try {
       await refreshFirms(db);
+      (stats as Record<string, number>).contact_merges_proposed = await findDuplicates(db);
+      (stats as Record<string, number>).firms_suggested = (await suggestFirms(db).catch((e) => { console.error("[daily] suggest firms", e); return { proposed: 0 }; })).proposed;
       await findPartnerContacts(db);   // partner invoice/finance contacts -> suggested contacts
       await inventorySources(db).catch((e) => console.error("[daily] source inventory", e instanceof Error ? e.message : e));   // SharePoint: new and changed files queue for review
     } catch (e) {

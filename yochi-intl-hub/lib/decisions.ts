@@ -32,7 +32,7 @@ export function useDecisions(enabled = true) {
     enabled,
     queryFn: async (): Promise<Decision[]> => {
       const s = sb();
-      const [ov, fv, lt, ev, wht, props, mk, ct, srcs, done, tidy] = await Promise.all([
+      const [ov, fv, lt, ev, wht, props, mk, ct, srcs, done, firmsugg, merges, tidy] = await Promise.all([
         must(s.from("obligation_verifications").select("id,market_id,created_at,status,findings").eq("status", "done")),
         must(s.from("fee_verifications").select("id,market_id,created_at,status,findings,document_title,executed").eq("status", "done")),
         must(s.from("late_payment_terms").select("market_id,rate_basis,rate_pct,clause_ref").eq("status", "proposed")),
@@ -45,6 +45,8 @@ export function useDecisions(enabled = true) {
         // tasks the evidence says are finished: waiting for a yes, or closed by the Hub in the last 3 days (to glance at / reopen)
         must(s.from("completion_checks").select("id,status,confidence,evidence,evidence_url,evidence_date,created_at,actions(id,title,market_id,due_date)")
           .or(`status.eq.pending,and(status.eq.auto_closed,created_at.gte.${new Date(Date.now() - 3 * 86400_000).toISOString()})`).limit(200)),
+        must(s.from("firm_suggestions").select("id,domain,kind,name,category,country,handles,people,reason").eq("status", "pending").limit(200)),
+        must(s.from("contact_merges").select("id,reason,keep:keep_id(full_name,organisation,email),drop:drop_id(full_name,organisation,email)").eq("status", "pending").limit(200)),
         must(s.from("hygiene_findings").select("id,kind,reason,due_date,stream,action_id,actions:action_id(title,market_id,due_date),keep:other_action_id(title),markets(name),profiles:assignee_id(full_name)").eq("status", "pending").limit(200)),
       ]);
       const out: Decision[] = [];
@@ -137,6 +139,19 @@ export function useDecisions(enabled = true) {
           : [`Owner: ${t.actions.title}`, `Give it to ${t.profiles?.full_name ?? "?"}`, "Change owner"];
         out.push({ key: `tidy:${t.id}`, type: "tidy", group: ["move_owner", "move_date"].includes(t.kind) ? "Workload" : "Task tidy-ups", title: what[0], detail: `${what[1]}. ${t.reason}`, market_id: t.actions.market_id, due: t.actions.due_date,
           rank: 75, href: `/decisions?action=${t.action_id}`, inline: { api: "/api/admin/tidy/decide", run_id: "", finding_id: t.id, accept: what[2], keep: "Leave it" } });
+      }
+      type P = { full_name: string; organisation: string | null; email: string | null } | null;
+      const who = (p: P) => (p ? `${p.full_name}${p.organisation ? `, ${p.organisation}` : ""}${p.email ? ` <${p.email}>` : ""}` : "?");
+      for (const f of firmsugg as { id: string; domain: string; kind: string; name: string; category: string; country: string | null; handles: string | null; people: number; reason: string | null }[])
+        out.push({ key: `fs:${f.id}`, type: "firm", group: "Suggested firms",
+          title: f.kind === "add_domain" ? `Add ${f.domain} to ${f.name}` : `New firm: ${f.name} (${f.category}${f.country ? `, ${f.country}` : ""})`,
+          detail: [`${f.people} contact${f.people === 1 ? "" : "s"} at ${f.domain}`, f.handles, f.reason].filter(Boolean).join(". "), market_id: null, due: null, rank: 86, href: "/contacts",
+          inline: { api: "/api/admin/firms/decide", run_id: "", finding_id: f.id, accept: f.kind === "add_domain" ? "Add domain" : "Add firm", keep: "Leave out" } });
+      for (const m of merges as unknown as { id: string; reason: string; keep: P; drop: P }[]) {
+        if (!m.keep || !m.drop) continue;
+        out.push({ key: `cm:${m.id}`, type: "contact_merge", group: "Duplicate contacts", title: `Same person? ${m.drop.full_name} / ${m.keep.full_name}`,
+          detail: `Keep ${who(m.keep)}; merge in ${who(m.drop)} (${m.reason}).`, market_id: null, due: null, rank: 88, href: "/contacts",
+          inline: { api: "/api/admin/contacts/merge", run_id: "", finding_id: m.id, accept: "Merge", keep: "Different people" } });
       }
       return out.sort((a, b) => a.rank - b.rank || (a.due ?? "9999").localeCompare(b.due ?? "9999"));
     },
