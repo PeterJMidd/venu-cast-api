@@ -13,13 +13,14 @@ import type { sbAdmin } from "./supabase/server";
 type SupabaseClient = ReturnType<typeof sbAdmin>;
 
 const API = "https://app.asana.com/api/1.0";
+import { pushComment, refreshAsanaUsers } from "./asanacomments";
 
 type AsanaTask = {
   gid: string; name: string; notes: string; completed: boolean; due_on: string | null; modified_at: string;
   permalink_url: string; assignee: { gid: string; email?: string; name?: string } | null;
 };
 
-async function asana<T>(path: string, init: RequestInit = {}, attempt = 0): Promise<T> {
+export async function asana<T>(path: string, init: RequestInit = {}, attempt = 0): Promise<T> {
   const pat = process.env.ASANA_PAT;
   if (!pat) throw new Error("ASANA_PAT is not set");
   const r = await fetch(API + path, {
@@ -37,7 +38,7 @@ async function asana<T>(path: string, init: RequestInit = {}, attempt = 0): Prom
   return j as T;
 }
 
-async function paged<T>(path: string): Promise<T[]> {
+export async function paged<T>(path: string): Promise<T[]> {
   const out: T[] = [];
   let next: string | null = path;
   while (next) {
@@ -239,21 +240,14 @@ export async function runAsanaSync(db: SupabaseClient): Promise<Stats> {
     }
   }
 
-  // ---- 4. PUSH Hub comments on linked actions
+  // ---- 4. PUSH Hub comments on linked actions (normally posted the moment they are written;
+  //         this retries any that could not be), with their @mentions
+  await refreshAsanaUsers(db).catch(() => undefined);
   const { data: outComments } = await db.from("comments")
-    .select("id, body, author_id, actions!inner(asana_gid)")
+    .select("id, actions!inner(asana_gid)")
     .is("asana_story_gid", null).not("author_id", "is", null).not("actions.asana_gid", "is", null).limit(200);
-  for (const c of (outComments ?? []) as unknown as { id: string; body: string; author_id: string; actions: { asana_gid: string } }[]) {
-    try {
-      const who = people?.find((p) => p.id === c.author_id);
-      const res: { data: { gid: string } } = await asana(`/tasks/${c.actions.asana_gid}/stories`, {
-        method: "POST", body: JSON.stringify({ data: { text: `[Hub] ${who?.full_name ?? who?.email ?? "Hub user"}: ${c.body}` } }),
-      });
-      await db.from("comments").update({ asana_story_gid: res.data.gid }).eq("id", c.id);
-      stats.comments_out++;
-    } catch {
-      stats.errors++;
-    }
+  for (const c of outComments ?? []) {
+    try { if (await pushComment(db, c.id)) stats.comments_out++; } catch { stats.errors++; }
   }
   return stats;
 }

@@ -193,6 +193,8 @@ export async function runAgent(db: Db, runId: string) {
         .eq("status", "done").neq("mode", "lesson").order("created_at").limit(6);
       task = `${task}\n\nAGENT WORK ON THIS ACTION:\n${(prior ?? []).map((r) => `[${r.mode}]\n${(r.output ?? "").slice(0, 4000)}`).join("\n\n") || "(none)"}`;
     }
+    // the daily refresh says what to look for (the current plan is added below)
+    if (run.mode === "propose" && run.question) task = `${run.question}\n\n${task}`;
     if (run.mode === "execute") {
       const { data: plan } = await db.from("action_plans").select("body,source").eq("action_id", run.action_id)
         .order("updated_at", { ascending: false }).limit(1).maybeSingle();
@@ -212,7 +214,7 @@ export async function runAgent(db: Db, runId: string) {
       await db.from("action_plans").insert({ action_id: run.action_id, body: finalText, source: "agent", run_id: runId, created_by: run.created_by });
     }
     // every plan / execution / answer is also posted on the task, so its history shows what was prepared
-    if (["propose", "execute", "research"].includes(run.mode) && run.action_id) {
+    if (["propose", "execute", "research"].includes(run.mode) && run.action_id && !(run.mode === "propose" && /^DAILY REFRESH/.test(run.question ?? ""))) {
       const head = { propose: "Execution plan prepared by the Hub agent", execute: "Hub agent worked on this task (drafts only, nothing sent)", research: "Hub agent answered a question" }[run.mode as "propose"];
       const firstPart = finalText.split(/\n## /)[0].trim() || finalText.split("\n").slice(0, 6).join("\n");
       await db.from("comments").insert({ action_id: run.action_id, author_text: "Hub agent",

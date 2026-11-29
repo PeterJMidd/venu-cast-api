@@ -10,8 +10,10 @@ import { runRecharges } from "@/lib/recharges";
 import { runWht } from "@/lib/wht";
 import { refreshFirms } from "@/lib/firms";
 import { findPartnerContacts } from "@/lib/partnercontacts";
+import { inventorySources } from "@/lib/sourcesync";
 import { summariseDecisions } from "@/lib/decisioncount";
 import { queueRefreshes } from "@/lib/knowledgegen";
+import { runDailyImprovement } from "@/lib/dailyimprove";
 import { buildPack } from "@/lib/pnl";
 import { generateBriefing, mondayOf } from "@/lib/briefing";
 import { buildGroupReview, buildMarketReview, reviewableMarkets } from "@/lib/review";
@@ -76,6 +78,7 @@ export async function GET(req: Request) {
     try {
       await refreshFirms(db);
       await findPartnerContacts(db);   // partner invoice/finance contacts -> suggested contacts
+      await inventorySources(db).catch((e) => console.error("[daily] source inventory", e instanceof Error ? e.message : e));   // SharePoint: new and changed files queue for review
     } catch (e) {
       console.error("[daily] firms refresh failed", e instanceof Error ? e.message : e);
     }
@@ -151,6 +154,17 @@ export async function GET(req: Request) {
     // 3c. playbooks past their review date are re-checked against current sources
     //     (one a day; the agents cron does the work)
     (stats as Record<string, number>).rechecks = await queueRefreshes(db, { max: 1 });
+
+    // 3d. daily improvement: refresh plans where something changed, and "Do it" on tasks due soon
+    //     (runs as Peter, the Hub admin; drafts only, nothing is sent)
+    try {
+      const { data: admin } = await db.from("profiles").select("id").eq("role", "admin").eq("is_active", true).order("created_at").limit(1).maybeSingle();
+      const di = await runDailyImprovement(db, admin?.id ?? null);
+      (stats as Record<string, number>).plans_refreshed = di.refreshed;
+      (stats as Record<string, number>).tasks_progressed = di.progressed;
+    } catch (e) {
+      console.error("[daily] improvement", e instanceof Error ? e.message : e);
+    }
 
     // 4. digests (only to people who have signed in at least once)
     const active = await signedInIds(db);
