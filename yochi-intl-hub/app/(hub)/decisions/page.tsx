@@ -65,6 +65,7 @@ export default function DecisionsPage() {
       <div>
         <h1 className="text-2xl font-bold">Decisions</h1>
         <p className="max-w-3xl text-sm text-gray-500">Everything the Hub&rsquo;s checks have found that needs a person to accept or set aside, from every page, most urgent first. Nothing changes until you decide.</p>
+        {admin && <Link href="/decisions/review" className="btn-primary mt-2 inline-block">Review one at a time (keyboard)</Link>}
       </div>
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <button onClick={() => setGroup("")} className={!group ? "btn-primary py-0.5 text-[11px]" : "btn-ghost py-0.5 text-[11px]"}>All ({items.length})</button>

@@ -5,6 +5,7 @@
 //                    PDF), files it in the Documents register and proposes Hub updates with evidence
 //  decideSource:     a person accepts or sets aside each proposed update (from Decisions)
 import Anthropic from "@anthropic-ai/sdk";
+import { recordOutcome } from "./recoutcome";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import ExcelJS from "exceljs";
@@ -311,6 +312,7 @@ export async function decideSource(db: Db, reviewId: string, findingId: string, 
       }
     }
   }
+  await recordOutcome(db, { source: "document", item_ref: `${reviewId}:${findingId}`, market_id: rv.market_id, title: f.title, rec: (f as { rec?: { action?: string } }).rec, decision, who: me.name });
   f.decision = `${decision} (${result}) by ${me.name} at ${new Date().toISOString()}`;
   await db.from("source_reviews").update({ findings }).eq("id", reviewId);
   return { result, feeRunId };

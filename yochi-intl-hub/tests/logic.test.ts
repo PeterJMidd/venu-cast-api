@@ -338,3 +338,15 @@ test("recommendations: only high-confidence ones are offered for one-click selec
   assert.equal(bulkReady({ confidence: "medium" }), false);
   assert.equal(bulkReady(null), false);
 });
+
+import { agreementTable } from "../lib/recoutcome";
+test("recommendation agreement: by kind and confidence, with totals", () => {
+  const t = agreementTable([
+    { source: "document", rec_confidence: "high", agreed: true }, { source: "document", rec_confidence: "high", agreed: true },
+    { source: "document", rec_confidence: "medium", agreed: false }, { source: "fee", rec_confidence: "high", agreed: false },
+  ]);
+  assert.deepEqual(t.get("document|high"), { agreed: 2, total: 2 });
+  assert.deepEqual(t.get("document|all"), { agreed: 2, total: 3 });
+  assert.deepEqual(t.get("all|high"), { agreed: 2, total: 3 });
+  assert.deepEqual(t.get("all|all"), { agreed: 2, total: 4 });
+});
