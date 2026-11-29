@@ -16,6 +16,7 @@ import { queueRefreshes } from "@/lib/knowledgegen";
 import { runDailyImprovement } from "@/lib/dailyimprove";
 import { runLearning } from "@/lib/learning";
 import { chaseWaits } from "@/lib/waits";
+import { expireDrafts } from "@/lib/outbox";
 import { buildPack } from "@/lib/pnl";
 import { generateBriefing, mondayOf } from "@/lib/briefing";
 import { buildGroupReview, buildMarketReview, reviewableMarkets } from "@/lib/review";
@@ -168,6 +169,7 @@ export async function GET(req: Request) {
     }
     // chase drafts for advisers / partners that have gone quiet (drafts only - never sent)
     try {
+      (stats as Record<string, number>).drafts_expired = await expireDrafts(db);
       const ch = await chaseWaits(db);
       (stats as Record<string, number>).chase_drafts = ch.drafts;
       (stats as Record<string, number>).waits_escalated = ch.escalated;

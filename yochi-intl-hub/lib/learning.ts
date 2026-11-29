@@ -56,10 +56,13 @@ export async function gatherSignals(db: Db, since: string) {
   }
 
   // 2. drafts used / discarded
-  const { data: drafts } = await db.from("email_drafts").select("subject,to_addresses,body,status,decided_at,actions(title,market_id)")
+  const { data: drafts } = await db.from("email_drafts").select("kind,subject,to_addresses,body,original_subject,original_body,status,decided_at,actions(title,market_id)")
     .in("status", ["used", "discarded"]).gte("decided_at", since).limit(40);
-  const draft_outcomes = ((drafts ?? []) as unknown as { subject: string; to_addresses: string | null; body: string; status: string; actions: { title: string; market_id: string | null } | null }[])
-    .map((d) => ({ outcome: d.status, task: d.actions?.title, market: code(d.actions?.market_id), to: d.to_addresses ?? "", subject: d.subject, body: cut(d.body, 700) }));
+  const draft_outcomes = ((drafts ?? []) as unknown as { kind: string; subject: string; to_addresses: string | null; body: string; original_subject: string | null; original_body: string | null; status: string; actions: { title: string; market_id: string | null } | null }[])
+    .map((d) => ({ outcome: d.status, kind: d.kind, task: d.actions?.title, market: code(d.actions?.market_id), to: d.to_addresses ?? "",
+      ...(d.original_body && d.original_body !== d.body
+        ? { edited_by_person: true, hub_subject: d.original_subject ?? d.subject, hub_body: cut(d.original_body, 1500), sent_subject: d.subject, sent_body: cut(d.body, 1500) }
+        : { subject: d.subject, body: cut(d.body, 700) }) }));
 
   // 3. tasks proposed from email: dismissed, or approved (and how they were changed)
   const { data: props } = await db.from("proposals").select("title,description,reason,priority,status,suggested_due,suggested_assignee_id,market_id,action_id,decided_by")
@@ -149,6 +152,7 @@ Rules of thumb:
 - A rewritten plan is a direct correction: compare the two versions and capture what the person changed that will matter again (owners, advisers, sequencing, dates, tone, what to leave out). Single rewrites can make a rule if the lesson is general; otherwise use a task note.
 - Dismissals and set-asides are weaker: make a rule only when several share a pattern (e.g. a sender, a kind of email, a kind of finding that is always set aside), and say precisely what to stop proposing.
 - Adjustments on approval (owner, due date, market, priority, title) are strong signals for defaults.
+- Drafts a person EDITED before using (hub_body vs sent_body) are the strongest signal on writing: capture what they changed (tone, length, greeting, sign-off, who is cc'd, facts added or removed) as drafts rules.
 - Discarded drafts: look for what is wrong with them (recipient, tone, length, content). Used drafts confirm the approach.
 - A guidance note a person wrote on one task may apply to the whole stream or market; generalise only when it clearly does.
 - Never duplicate an existing rule; reinforce it instead. Retire a learned rule only when the behaviour now clearly contradicts it (never retire source=person rules).

@@ -7,6 +7,7 @@ import { sb } from "@/lib/supabase/client";
 import { useMe } from "@/lib/hooks";
 import ActionDrawer from "@/components/ActionDrawer";
 import { useDecisions } from "@/lib/decisions";
+import { useQuery } from "@tanstack/react-query";
 
 const NAV = [
   { href: "/me", label: "My work" },
@@ -16,6 +17,7 @@ const NAV = [
   { href: "/reviews", label: "Reviews" },
   { href: "/actions", label: "Action log" },
   { href: "/execute", label: "Execution" },
+  { href: "/outbox", label: "Outbox" },
   { href: "/issues", label: "Issues" },
   { href: "/waiting", label: "Waiting on others" },
   { href: "/registers", label: "Registers" },
@@ -35,7 +37,7 @@ const ADMIN_NAV = [
   { href: "/admin", label: "Admin" },
 ];
 // shown in the desktop bar; everything else sits under "More" (the full menu did not fit a laptop screen)
-const PRIMARY = ["/decisions", "/me", "/", "/actions", "/execute", "/registers", "/fees"];
+const PRIMARY = ["/decisions", "/me", "/", "/actions", "/execute", "/outbox", "/registers", "/fees"];
 
 export default function HubLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -47,8 +49,14 @@ export default function HubLayout({ children }: { children: React.ReactNode }) {
   const primary = PRIMARY.map((h) => nav.find((n) => n.href === h)).filter((n): n is (typeof nav)[number] => !!n);
   const rest = nav.filter((n) => !PRIMARY.includes(n.href));
   const { data: decisions = [] } = useDecisions(me?.role === "admin");
+  // drafts ready to send (RLS limits the count to tasks this person can see)
+  const { data: drafts = 0 } = useQuery({
+    queryKey: ["email_drafts", "count"], enabled: !!me,
+    queryFn: async () => (await sb().from("email_drafts").select("id", { count: "exact", head: true }).eq("status", "draft")).count ?? 0,
+  });
   const badge = (href: string) => href === "/decisions" && decisions.length > 0
-    ? <span className="ml-1 rounded-full bg-red-600 px-1.5 text-[10px] font-semibold text-white">{decisions.length}</span> : null;
+    ? <span className="ml-1 rounded-full bg-red-600 px-1.5 text-[10px] font-semibold text-white">{decisions.length}</span>
+    : href === "/outbox" && drafts > 0 ? <span className="ml-1 rounded-full bg-amber-500 px-1.5 text-[10px] font-semibold text-white">{drafts}</span> : null;
   const active = (href: string) => (href === "/" ? pathname === "/" || pathname.startsWith("/markets") : pathname.startsWith(href));
 
   return (

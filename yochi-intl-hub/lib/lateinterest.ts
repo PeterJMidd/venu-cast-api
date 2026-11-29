@@ -142,6 +142,6 @@ ${me.full_name ?? ""}`;
     actionId = a?.id ?? null;
     if (actionId) await db.from("fee_invoices").update({ chase_action_id: actionId }).eq("invoice_number", i.invoice_number);
   }
-  await db.from("email_drafts").insert({ action_id: actionId, to_addresses: to.join("; ") || null, subject, body });
+  await db.from("email_drafts").insert({ action_id: actionId, kind: "notice", to_addresses: to.join("; ") || null, subject, body });
   return { action_id: actionId, to };
 }

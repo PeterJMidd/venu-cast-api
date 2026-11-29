@@ -104,7 +104,7 @@ Sign off as ${owner?.full_name ?? "the Yo-Chi finance team"}. Australian English
       });
       const text = res.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("").trim();
       const m = /^Subject:\s*(.+)\n+([\s\S]+)$/i.exec(text);
-      const { data: d } = await db.from("email_drafts").insert({ action_id: a.id, to_addresses: w.party_email, cc_addresses: owner?.email ?? null,
+      const { data: d } = await db.from("email_drafts").insert({ action_id: a.id, kind: "chase", to_addresses: w.party_email, cc_addresses: owner?.email ?? null,
         subject: (m?.[1] ?? `Following up: ${w.waiting_for}`).trim().slice(0, 300), body: (m?.[2] ?? text).trim() }).select("id").single();
       await db.from("waits").update({ chases: w.chases + 1, last_draft_id: d?.id ?? null, chase_after: addBusinessDays(today, chaseGap(today, a.due_date)), updated_at: new Date().toISOString() }).eq("id", w.id);
       stats.drafts++;
