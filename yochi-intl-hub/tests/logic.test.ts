@@ -173,3 +173,19 @@ test("decision timestamps are read from the decision text", () => {
   assert.equal(decidedAt("keep"), null);
   assert.equal(decidedAt(null), null);
 });
+
+// ---- done detection: what the Hub may close on its own ----
+import { routeVerdict, needsCheck } from "../lib/donedetect";
+test("only clear evidence closes a task; compliance deadlines always ask a person", () => {
+  assert.equal(routeVerdict({ verdict: "done", confidence: "high" }, false), "auto_close");
+  assert.equal(routeVerdict({ verdict: "done", confidence: "high" }, true), "decision");
+  assert.equal(routeVerdict({ verdict: "done", confidence: "medium" }, false), "decision");
+  assert.equal(routeVerdict({ verdict: "done", confidence: "low" }, false), "none");
+  assert.equal(routeVerdict({ verdict: "partly", confidence: "medium" }, false), "note");
+  assert.equal(routeVerdict({ verdict: "not_done", confidence: "high" }, false), "none");
+});
+test("a task is re-checked only when evidence is newer than the last check", () => {
+  assert.equal(needsCheck({ done_checked_at: null, created_at: "2026-11-01" }, "2026-11-20T00:00:00Z"), true);
+  assert.equal(needsCheck({ done_checked_at: "2026-11-21T00:00:00Z", created_at: "2026-11-01" }, "2026-11-20T00:00:00Z"), false);
+  assert.equal(needsCheck({ done_checked_at: null, created_at: "2026-11-01" }, null), false);
+});

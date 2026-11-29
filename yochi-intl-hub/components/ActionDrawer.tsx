@@ -12,6 +12,7 @@ import { STREAMS, fmtDate } from "@/lib/format";
 import type { Action } from "@/lib/types";
 import { Pill } from "./ui";
 import AgentPanel from "./AgentPanel";
+import DoneBanner from "./DoneBanner";
 
 export default function ActionDrawer() {
   const params = useSearchParams();
@@ -134,6 +135,8 @@ function Editor({ action }: { action: Action }) {
           {err && <span className="text-sm text-red-600">{err}</span>}
         </div>
       )}
+
+      <DoneBanner actionId={action.id} canEdit={canEdit} />
 
       <AgentPanel action={action} />
 

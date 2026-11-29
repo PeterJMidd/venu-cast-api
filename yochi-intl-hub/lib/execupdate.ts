@@ -39,6 +39,8 @@ export async function gatherExec(db: Db) {
   const overdue = (open ?? []).filter((a) => a.due_date && a.due_date < today);
   const dueSoon = (open ?? []).filter((a) => a.due_date && a.due_date >= today && a.due_date <= in7);
   const dec = await summariseDecisions(db);
+  const { data: hubClosed } = await db.from("completion_checks").select("evidence,actions(title)").eq("status", "auto_closed").gte("created_at", since).limit(20);
+  const { count: looksDone } = await db.from("completion_checks").select("id", { count: "exact", head: true }).eq("status", "pending");
   const { data: learned } = await db.from("learned_rules").select("rule,scope").eq("source", "learned").eq("status", "active").gte("created_at", since).limit(10);
   const count = <T,>(rows: T[] | null, key: (r: T) => string) => (rows ?? []).reduce<Record<string, number>>((a, r) => { const k = key(r); a[k] = (a[k] ?? 0) + 1; return a; }, {});
   return {
@@ -60,6 +62,8 @@ export async function gatherExec(db: Db) {
       documents_read: reviews?.length ?? 0, document_updates_proposed: (reviews ?? []).reduce((a, r) => a + ((r.findings ?? []) as unknown[]).length, 0),
       emails_captured: mails?.length ?? 0, relevant_emails: (mails ?? []).filter((m) => m.relevance).length },
     learned_yesterday: (learned ?? []).map((r) => r.rule),
+    closed_by_hub_on_evidence: ((hubClosed ?? []) as unknown as { evidence: string; actions: { title: string } | null }[]).map((c) => ({ task: c.actions?.title, evidence: c.evidence.slice(0, 200) })),
+    tasks_that_look_done_awaiting_a_yes: looksDone ?? 0,
   };
 }
 export type ExecFacts = Awaited<ReturnType<typeof gatherExec>>;
@@ -121,6 +125,7 @@ export function renderExec(f: ExecFacts, w: z.infer<typeof Write>, site: string)
   ${w.watch.length ? h("Also worth knowing") + li(w.watch.map(esc)) : ""}
   ${h("What the Hub did overnight")}
   <p style="font-size:12px;color:#444;margin:4px 0">Plans refreshed ${f.hub_overnight.agent_runs["propose:done"] ?? 0} · "Do it" runs ${f.hub_overnight.agent_runs["execute:done"] ?? 0} · email drafts prepared ${f.hub_overnight.email_drafts_prepared} · documents read ${f.hub_overnight.documents_read} (${f.hub_overnight.document_updates_proposed} updates proposed) · emails captured ${f.hub_overnight.emails_captured} (${f.hub_overnight.relevant_emails} relevant) · deadlines verified ${esc(f.deadlines_verified)} · decisions waiting ${f.decisions_waiting}</p>
+  ${f.closed_by_hub_on_evidence.length || f.tasks_that_look_done_awaiting_a_yes ? `<p style="font-size:12px;color:#444;margin:4px 0"><b>Closed by the Hub on evidence:</b> ${f.closed_by_hub_on_evidence.length ? f.closed_by_hub_on_evidence.map((c) => esc(c.task ?? "")).join("; ") : "none"}${f.tasks_that_look_done_awaiting_a_yes ? ` · ${f.tasks_that_look_done_awaiting_a_yes} more look done and wait for your yes in Decisions` : ""}</p>` : ""}
   ${f.learned_yesterday.length ? `<p style="font-size:12px;color:#444;margin:4px 0"><b>Learned from yesterday's corrections</b> (now followed on every plan and draft):</p><ul style="font-size:12px;color:#444;margin:0 0 4px 18px;padding:0">${f.learned_yesterday.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
   <p style="font-size:13px;margin-top:12px"><a href="${site}/decisions">Open Decisions</a> · <a href="${site}/board">Board report</a> · <a href="${site}/execute">Execution</a></p>`);
 }

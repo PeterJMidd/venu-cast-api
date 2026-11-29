@@ -97,11 +97,18 @@ export async function gatherSignals(db: Db, since: string) {
   const person_guidance = ((notes ?? []) as unknown as { action_id: string; body: string; created_by: string; actions: { title: string; market_id: string | null; stream: string | null } | null }[])
     .map((n) => ({ task: n.actions?.title, market: code(n.actions?.market_id), stream: n.actions?.stream ?? "", by: who(n.created_by), note: cut(n.body, 600) }));
 
-  return { plan_rewrites, draft_outcomes, proposal_outcomes, finding_outcomes, person_guidance };
+  // 6. done detection: tasks the Hub closed that a person reopened, and "looks done" calls confirmed or rejected
+  const { data: checks } = await db.from("completion_checks").select("status,confidence,evidence,actions(title,market_id)").in("status", ["accepted", "kept", "reopened"])
+    .not("decided_by", "is", null).gte("decided_at", since).limit(40);
+  const done_outcomes = ((checks ?? []) as unknown as { status: string; confidence: string; evidence: string; actions: { title: string; market_id: string | null } | null }[])
+    .map((c) => ({ outcome: c.status === "reopened" ? "Hub closed it, a person REOPENED it" : c.status === "accepted" ? "confirmed done" : "person said NOT done yet",
+      task: c.actions?.title, market: code(c.actions?.market_id), hub_evidence: cut(c.evidence, 500), confidence: c.confidence }));
+
+  return { plan_rewrites, draft_outcomes, proposal_outcomes, finding_outcomes, person_guidance, done_outcomes };
 }
 export type Signals = Awaited<ReturnType<typeof gatherSignals>>;
 export const signalCounts = (s: Signals) => ({ plan_rewrites: s.plan_rewrites.length, drafts: s.draft_outcomes.length, proposals: s.proposal_outcomes.length,
-  findings: s.finding_outcomes.length, guidance: s.person_guidance.length });
+  findings: s.finding_outcomes.length, guidance: s.person_guidance.length, done_checks: s.done_outcomes.length });
 
 // ---------------------------------------------------------------- learning
 const Lesson = z.object({
@@ -145,6 +152,7 @@ Rules of thumb:
 - Discarded drafts: look for what is wrong with them (recipient, tone, length, content). Used drafts confirm the approach.
 - A guidance note a person wrote on one task may apply to the whole stream or market; generalise only when it clearly does.
 - Never duplicate an existing rule; reinforce it instead. Retire a learned rule only when the behaviour now clearly contradicts it (never retire source=person rules).
+- Done checks: a task the Hub closed that a person reopened means the evidence was not enough - write a rule (scope plans) about what does NOT count as done for that kind of task.
 - Scopes: plans (task plans and "Do it" work), drafts (email drafts), email_triage (which emails become proposals and how), documents (SharePoint document reviews), compliance (deadline / fee checks), general (everything).
 - Each rule: one short imperative sentence, concrete, no hedging. Market codes: ${(mk ?? []).map((m) => `${m.code}=${m.name}`).join("; ")}. Stream codes: ${(streams ?? []).map((x) => `${x.code}=${x.name}`).join("; ")}.
 - If nothing worth learning, return empty lists.
