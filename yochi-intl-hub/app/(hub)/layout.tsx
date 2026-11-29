@@ -20,6 +20,7 @@ const NAV = [
   { href: "/outbox", label: "Outbox" },
   { href: "/issues", label: "Issues" },
   { href: "/waiting", label: "Waiting on others" },
+  { href: "/risk", label: "At risk" },
   { href: "/registers", label: "Registers" },
   { href: "/calendar", label: "Calendar" },
   { href: "/fees", label: "Fees" },
