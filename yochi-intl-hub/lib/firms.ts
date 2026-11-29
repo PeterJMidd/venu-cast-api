@@ -3,6 +3,7 @@
 // we hear from them (emails in the Hub's email feed, matched on their domains).
 import type { sbAdmin } from "./supabase/server";
 import { lakeQuery } from "./lake";
+import { linkContacts } from "./contacttidy";
 
 type Db = ReturnType<typeof sbAdmin>;
 const q = (s: string) => s.replace(/'/g, "''");
@@ -27,7 +28,16 @@ export async function refreshFirms(db: Db) {
     group by 1,2,3,4`) : [];
   const since90 = new Date(Date.now() - 90 * 86400_000).toISOString();
   const since30 = new Date(Date.now() - 30 * 86400_000).toISOString();
-  const { data: mails } = await db.from("email_items").select("from_address,received_at");
+  // every email, paged (a plain select stops at 1,000 rows - the history import made it ~3,000+)
+  const mails: { from_address: string | null; received_at: string | null }[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from("email_items").select("from_address,received_at").order("id").range(from, from + 999);
+    if (error) throw new Error(`firms email read: ${error.message}`);
+    mails.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+  // people with no firm yet are linked to the firm whose domain they use
+  await linkContacts(db);
   const now = new Date().toISOString();
   let n = 0;
   for (const f of firms ?? []) {
@@ -40,7 +50,7 @@ export async function refreshFirms(db: Db) {
       byEntity[k] = Math.round((byEntity[k] ?? 0) + Number(r.aud));
     }
     const doms = (f.email_domains ?? []).map((d: string) => d.toLowerCase());
-    const mine = (mails ?? []).filter((m) => doms.some((d: string) => (m.from_address ?? "").toLowerCase().endsWith(`@${d}`)));
+    const mine = mails.filter((m) => doms.some((d: string) => (m.from_address ?? "").toLowerCase().endsWith(`@${d}`)));
     await db.from("firms").update({
       fees_intl: Math.round(rows.filter((r) => r.intl).reduce((a, r) => a + Number(r.aud), 0) * 100) / 100,
       fees_fy26: Math.round(sum("FY26") * 100) / 100, fees_fy27: Math.round(sum("FY27") * 100) / 100, fees_total: Math.round(sum() * 100) / 100,
@@ -53,7 +63,7 @@ export async function refreshFirms(db: Db) {
   // per person: emails in the last 90 days and the last time we heard from them
   const { data: people } = await db.from("contacts").select("id,email,last_contacted").not("email", "is", null);
   for (const p of people ?? []) {
-    const mine = (mails ?? []).filter((m) => (m.from_address ?? "").toLowerCase() === p.email!.toLowerCase());
+    const mine = mails.filter((m) => (m.from_address ?? "").toLowerCase() === p.email!.toLowerCase());
     if (!mine.length) continue;
     const last = mine.map((m) => (m.received_at ?? "").slice(0, 10)).sort().pop()!;
     await db.from("contacts").update({ emails_90d: mine.filter((m) => (m.received_at ?? "") >= since90).length,
