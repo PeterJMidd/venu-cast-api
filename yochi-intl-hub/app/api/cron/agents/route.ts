@@ -7,6 +7,7 @@ import { processSourceQueue } from "@/lib/sourcesync";
 import { sbAdmin } from "@/lib/supabase/server";
 import { detectDone } from "@/lib/donedetect";
 import { assessRisk } from "@/lib/riskradar";
+import { snapshotMetrics } from "@/lib/metrics";
 
 export const fetchCache = "force-no-store";
 export const dynamic = "force-dynamic";
@@ -32,5 +33,7 @@ export async function GET(req: Request) {
   // (all rated before the 7am update; later ticks only pick up tasks not yet rated today)
   const hour = Number(new Date().toLocaleString("en-AU", { timeZone: "Australia/Melbourne", hour: "numeric", hour12: false }));
   const risk = hour >= 5 ? await assessRisk(db, { limit: 24 }).catch((e) => ({ error: String(e) })) : null;
-  return NextResponse.json({ ok: true, ran: n, playbooks: k, compliance_checks: v, documents: d, done, risk });
+  // hourly: today's snapshot of the key numbers (Trends page, week-on-week in the 7am update)
+  const metrics = new Date().getUTCMinutes() < 5 ? await snapshotMetrics(db).catch((e) => ({ error: String(e) })) : null;
+  return NextResponse.json({ ok: true, ran: n, playbooks: k, compliance_checks: v, documents: d, done, risk, metrics });
 }
