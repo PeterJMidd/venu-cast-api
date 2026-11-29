@@ -94,12 +94,12 @@ ${tl}` }],
   return stats;
 }
 
-// Undo a merge: the proposal goes back to pending (and its email comes off the task it was folded into)
+// Undo a merge (or a "resolved"): the proposal goes back to pending (and its email comes off the task it was folded into)
 export async function unmergeProposal(db: Db, id: string) {
   const { data: p } = await db.from("proposals").select("id,status,action_id,email_item_id").eq("id", id).single();
-  if (!p || p.status !== "merged") throw new Error("Not a merged proposal");
-  if (p.action_id && p.email_item_id) await db.from("email_items").update({ action_id: null }).eq("id", p.email_item_id).eq("action_id", p.action_id);
-  await db.from("proposals").update({ status: "pending", merged_into: null, action_id: null, merge_reason: null, decided_at: null }).eq("id", id);
+  if (!p || !["merged", "resolved"].includes(p.status)) throw new Error("Not a merged or resolved proposal");
+  if (p.status === "merged" && p.action_id && p.email_item_id) await db.from("email_items").update({ action_id: null }).eq("id", p.email_item_id).eq("action_id", p.action_id);
+  await db.from("proposals").update({ status: "pending", merged_into: null, action_id: null, merge_reason: null, decided_at: null, decided_by: null, triage: null, triaged_at: null }).eq("id", id);
 }
 
 // A kept proposal was approved: the emails folded into it follow it onto the new task

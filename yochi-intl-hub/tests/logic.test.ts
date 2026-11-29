@@ -252,3 +252,12 @@ test("planMerges: repeats fold into the keeper, covered groups go to the task, u
   assert.equal(by.p6, undefined);
   assert.equal(ops.length, 3);
 });
+
+import { keywords, overlap } from "../lib/proposaltriage";
+test("proposal triage: keywords keep names and numbers, overlap weights numbers", () => {
+  const k = keywords("Confirm Philippines 3rd-year DAU for IR 1157310 by 26 Aug 2027");
+  assert.ok(k.includes("philippines") && k.includes("1157310") && k.includes("2027"));
+  assert.ok(!k.includes("confirm") && !k.includes("for"));
+  assert.equal(overlap(["philippines", "1157310"], "DAU filed for IR 1157310 (Philippines)"), 3);
+  assert.equal(overlap(["philippines"], "UK funding"), 0);
+});
