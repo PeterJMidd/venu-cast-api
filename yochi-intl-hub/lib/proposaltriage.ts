@@ -115,7 +115,7 @@ export async function decideProposals(db: Db, ids: string[], decision: "approve"
         const { data: a, error } = await db.from("actions").insert({
           title: p.title, description: [p.description, em?.summary && `From email: ${em.summary}`].filter(Boolean).join("\n\n"),
           market_id: p.market_id, stream: p.stream, assignee_id: p.suggested_assignee_id, due_date: p.suggested_due, priority: p.priority,
-          source: "email", source_ref: em?.web_link ?? null, requested_by: em?.from_name ?? null,
+          source: "email", source_ref: em?.web_link ?? null, requested_by: em?.from_name ?? null, sync_dirty: true,
         }).select("id").single();
         if (error || !a) continue;
         action_id = a.id;

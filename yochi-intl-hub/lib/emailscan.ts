@@ -271,7 +271,7 @@ export async function scanEmailDrop(db: Db) {
             if (JANINE.test(m.from) && !history) {
               const { data: a } = await db.from("actions").insert({
                 title: r.new_action.title, description: `${r.new_action.description}\n\nFrom email: ${r.summary}`, market_id: mk, stream,
-                assignee_id: owner?.id ?? null, due_date: due, priority, source: "email", source_ref: m.webLink || null, requested_by: "Janine",
+                assignee_id: owner?.id ?? null, due_date: due, priority, source: "email", source_ref: m.webLink || null, requested_by: "Janine", sync_dirty: true,
               }).select("id").single();
               newActionId = a?.id ?? null;
             }

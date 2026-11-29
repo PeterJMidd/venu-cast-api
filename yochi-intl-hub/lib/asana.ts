@@ -13,6 +13,20 @@ import type { sbAdmin } from "./supabase/server";
 type SupabaseClient = ReturnType<typeof sbAdmin>;
 
 const API = "https://app.asana.com/api/1.0";
+
+// ---- where a new Hub task goes in Asana: keyword in the title > market (code prefix) > stream > the push_new project
+export type RouteProject = { gid: string; name: string; push_new: boolean; route_keywords: string[] | null; route_markets: string[] | null; route_streams: string[] | null; route_priority?: number | null };
+export function pickProject(a: { title: string; stream: string | null; market_code: string | null }, projects: RouteProject[]) {
+  const words = ` ${a.title.toLowerCase().replace(/[^a-z0-9&]+/g, " ")} `;
+  const kw = [...projects].sort((x, y) => (x.route_priority ?? 100) - (y.route_priority ?? 100)).find((p) => (p.route_keywords ?? []).some((k) => words.includes(` ${k.toLowerCase()} `)));
+  if (kw) return kw;
+  const mk = a.market_code ? projects.find((p) => (p.route_markets ?? []).some((m) => a.market_code === m || a.market_code!.startsWith(`${m}-`))) : undefined;
+  if (mk) return mk;
+  const st = a.stream ? projects.find((p) => (p.route_streams ?? []).includes(a.stream!)) : undefined;
+  if (st) return st;
+  return projects.find((p) => p.push_new) ?? null;
+}
+
 import { pushComment, refreshAsanaUsers } from "./asanacomments";
 
 type AsanaTask = {
@@ -188,7 +202,8 @@ export async function runAsanaSync(db: SupabaseClient): Promise<Stats> {
 
   // ---- 3. PUSH edited / new actions
   const { data: dirty } = await db.from("actions").select("*").eq("sync_dirty", true).limit(200);
-  const { data: target } = await db.from("asana_projects").select("gid").eq("push_new", true).eq("sync_enabled", true).limit(1).maybeSingle();
+  const { data: routes } = await db.from("asana_projects").select("gid,name,push_new,route_keywords,route_markets,route_streams,route_priority").eq("sync_enabled", true);
+  const { data: mcodes } = await db.from("markets").select("id,code");
   const emailOf = (id: string | null) => (id ? people?.find((p) => p.id === id)?.email ?? null : null);
   for (const a of dirty ?? []) {
     try {
@@ -201,6 +216,7 @@ export async function runAsanaSync(db: SupabaseClient): Promise<Stats> {
         ...(assignee ? { assignee } : {}),
       };
       let res: { data: AsanaTask };
+      let target: RouteProject | null = null;
       if (a.asana_gid) {
         try {
           res = await asana(`/tasks/${a.asana_gid}?opt_fields=modified_at,permalink_url,assignee.email,assignee.name`, { method: "PUT", body: JSON.stringify({ data: body }) });
@@ -213,6 +229,7 @@ export async function runAsanaSync(db: SupabaseClient): Promise<Stats> {
         }
         stats.pushed++;
       } else {
+        target = pickProject({ title: a.title, stream: a.stream, market_code: mcodes?.find((m) => m.id === a.market_id)?.code ?? null }, (routes ?? []) as RouteProject[]);
         if (!target) continue; // no project chosen for new Hub actions
         const create = {
           ...body,
