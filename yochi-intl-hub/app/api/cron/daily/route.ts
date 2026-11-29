@@ -20,7 +20,7 @@ import { expireDrafts } from "@/lib/outbox";
 import { findTidyUps } from "@/lib/hygiene";
 import { proposeRebalance } from "@/lib/workload";
 import { foldFindings } from "@/lib/docfold";
-import { recommendContacts, recommendFindings } from "@/lib/recommend";
+import { recommendChecks, recommendContacts, recommendFindings } from "@/lib/recommend";
 import { mergeProposals } from "@/lib/proposalmerge";
 import { triageProposals } from "@/lib/proposaltriage";
 import { buildPack } from "@/lib/pnl";
@@ -195,7 +195,8 @@ export async function GET(req: Request) {
       const df = await foldFindings(db);
       (stats as Record<string, number>).doc_findings_folded = df.into_finding + df.into_hub;
       // then a recommendation on each new finding and suggested contact (shown in Decisions; nothing applied)
-      (stats as Record<string, number>).recommendations = (await recommendFindings(db, { limit: 200 })).checked + (await recommendContacts(db)).checked;
+      (stats as Record<string, number>).recommendations = (await recommendFindings(db, { limit: 200 })).checked + (await recommendContacts(db)).checked
+        + (await recommendChecks(db)).checked;
     } catch (e) {
       console.error("[daily] doc fold", e instanceof Error ? e.message : e);
     }

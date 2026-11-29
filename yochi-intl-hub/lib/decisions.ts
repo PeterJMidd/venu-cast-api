@@ -16,9 +16,9 @@ export type Decision = {
   rec?: { action: "accept" | "keep"; confidence: string; reason: string } | null;   // the Hub's recommendation, if it has one
 };
 
-type Finding = { id: string; kind: string; title: string; decision: string | null; hub: { next_due?: string | null } | null;
+type Finding = { id: string; kind: string; title: string; decision: string | null; rec?: Decision["rec"]; hub: { next_due?: string | null } | null;
   official: { next_due?: string | null; note?: string | null; severity?: string; tracked?: string | null; frequency?: string | null } };
-type FeeFinding = { id: string; fee_type: string; kind: string; decision: string | null; clause: string | null; quote: string | null; agreement?: { rate_pct?: number | null; amount?: number | null; currency?: string | null; basis?: string | null } | null };
+type FeeFinding = { id: string; fee_type: string; kind: string; decision: string | null; rec?: Decision["rec"]; clause: string | null; quote: string | null; agreement?: { rate_pct?: number | null; amount?: number | null; currency?: string | null; basis?: string | null } | null };
 
 const latestPer = <T extends { market_id: string | null; created_at: string }>(rows: T[]) => {
   const seen = new Set<string>();
@@ -55,14 +55,14 @@ export function useDecisions(enabled = true) {
           if (f.kind === "urgent") {
             if (o.tracked) continue;
             out.push({ key: `ov:${f.id}`, type: "urgent", group: "Urgent problems", title: f.title, detail: o.note ?? null, market_id: r.market_id, due: o.next_due ?? null,
-              rank: SEV[o.severity ?? "high"] ?? 10, href: "/registers#verify", inline: { api: "/api/admin/compliance-verify/decide", run_id: r.id, finding_id: f.id, accept: "Raise as an issue", keep: "Dismiss" } });
+              rank: SEV[o.severity ?? "high"] ?? 10, href: "/registers#verify", inline: { api: "/api/admin/compliance-verify/decide", run_id: r.id, finding_id: f.id, accept: "Raise as an issue", keep: "Dismiss" }, rec: f.rec ?? null });
           } else {
             const label = { difference: "Wrong date", new: "Missing obligation", not_applicable: "Doesn't apply", uncertain: "Could not confirm" }[f.kind] ?? f.kind;
             const canAccept = f.kind === "not_applicable" || (f.kind !== "uncertain" && !!o.next_due && !!o.frequency);
             out.push({ key: `ov:${f.id}`, type: f.kind, group: "Compliance dates", title: `${label}: ${f.title}`,
               detail: f.kind === "difference" ? `Hub ${f.hub?.next_due ?? "—"} → verified ${o.next_due ?? "—"}. ${o.note ?? ""}` : o.note ?? null,
               market_id: r.market_id, due: o.next_due ?? f.hub?.next_due ?? null, rank: f.kind === "difference" ? 20 : f.kind === "not_applicable" ? 40 : f.kind === "new" ? 50 : 60,
-              href: "/registers#verify", ...(canAccept ? { inline: { api: "/api/admin/compliance-verify/decide", run_id: r.id, finding_id: f.id,
+              href: "/registers#verify", rec: f.rec ?? null, ...(canAccept ? { inline: { api: "/api/admin/compliance-verify/decide", run_id: r.id, finding_id: f.id,
                 accept: { difference: "Use verified date", new: "Add it", not_applicable: "Retire it" }[f.kind] ?? "Accept", keep: "Keep the Hub's" } } : {}) });
           }
         }
@@ -79,7 +79,7 @@ export function useDecisions(enabled = true) {
           const a = f.agreement;
           const amt = a ? [a.rate_pct != null ? `${a.rate_pct}%` : null, a.amount != null ? `${a.currency ?? ""} ${Number(a.amount).toLocaleString()}`.trim() : null, a.basis].filter(Boolean).join(" · ") : "";
           out.push({ key: `fv:${f.id}`, type: "fee", group: "Fee terms vs agreements", title: `${{ difference: "Fee differs from the agreement", new: "Fee in agreement, not in Hub", missing: "Fee in Hub, not found in agreement" }[f.kind] ?? f.kind}: ${f.fee_type.replace("_", " ")}`,
-            detail: [amt, f.clause, r.document_title && `(${r.document_title})`].filter(Boolean).join(" · ") || null, market_id: r.market_id, due: null, rank: 45, href: "/fees",
+            detail: [amt, f.clause, r.document_title && `(${r.document_title})`].filter(Boolean).join(" · ") || null, market_id: r.market_id, due: null, rank: 45, href: "/fees", rec: f.rec ?? null,
             ...(f.kind !== "missing" ? { inline: { api: "/api/admin/fee-verify/decide", run_id: r.id, finding_id: f.id, accept: "Use the agreement's", keep: "Keep the Hub's" } } : {}) });
         }
       }
