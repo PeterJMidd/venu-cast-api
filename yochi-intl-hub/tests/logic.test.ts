@@ -322,3 +322,12 @@ test("trends: daily metrics per market and for the whole business", () => {
   assert.equal(sg.open, 2); assert.equal(sg.waits_open, 1); assert.equal(sg.money_overdue, 0);
   assert.equal(uk.open, 1); assert.equal(uk.overdue, 0); assert.equal(uk.overdue_filings, 1);
 });
+
+import { isFolded } from "../lib/docfold";
+test("document folding: folded findings leave the queue but never count as a person's decision", () => {
+  const d = 'folded: same as "Add Yochi USA Franchising LLC" (Org Chart v6.pdf)';
+  assert.equal(isFolded({ decision: d }), true);
+  assert.equal(isFolded({ decision: "keep (set aside) by Peter at 2026-11-29T01:00:00Z" }), false);
+  assert.equal(isFolded({ decision: null }), false);
+  assert.equal(decidedAt(d), null);
+});

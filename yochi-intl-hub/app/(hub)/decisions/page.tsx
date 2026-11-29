@@ -7,6 +7,7 @@ import { format, parseISO } from "date-fns";
 import { useInvalidate, useMarkets, useMe } from "@/lib/hooks";
 import { useDecisions, type Decision } from "@/lib/decisions";
 import { Empty } from "@/components/ui";
+import { FoldedFindings } from "@/components/FoldedFindings";
 
 export default function DecisionsPage() {
   const { data: me } = useMe();
@@ -73,6 +74,7 @@ export default function DecisionsPage() {
           {markets.filter((m) => items.some((i) => i.market_id === m.id)).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
         </select>
       </div>
+      {admin && (group === "" || group === "From documents") && <FoldedFindings />}
       {err && <p className="text-sm text-red-600">{err}</p>}
       {(() => {
         const selectable = shown.filter((i) => i.inline && !done[i.key]);

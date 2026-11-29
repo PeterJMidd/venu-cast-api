@@ -101,12 +101,17 @@ export function useDecisions(enabled = true) {
           detail: [c.role_title, c.notes].filter(Boolean).join(" · ") || "From an email signature", market_id: c.contact_markets?.[0]?.market_id ?? null, due: null, rank: 90, href: "/contacts",
           inline: { api: "/api/admin/contacts/decide", run_id: "", finding_id: c.id, accept: "Approve", keep: "Not relevant" } });
       const KIND_LABEL: Record<string, string> = { obligation: "Add deadline", action: "Create task", issue: "Raise issue", fee_check: "Re-check fees", market: "Update market", contact: "Add contact", knowledge: "Add to knowledge" };
-      for (const r of srcs as { id: string; market_id: string | null; file_name: string; findings: { id: string; kind: string; title: string; detail: string; due: string; severity: string; decision: string | null }[] }[])
+      type SrcRow = { id: string; market_id: string | null; file_name: string; findings: { id: string; kind: string; title: string; detail: string; due: string; severity: string; decision: string | null; fold?: { into?: string } | null }[] };
+      // how many other documents raised the same change (folded into this one)
+      const raised = new Map<string, number>();
+      for (const r of srcs as SrcRow[]) for (const f of r.findings ?? []) if (f.fold?.into) raised.set(f.fold.into, (raised.get(f.fold.into) ?? 0) + 1);
+      for (const r of srcs as SrcRow[])
         for (const f of r.findings ?? []) {
           if (f.decision) continue;
-          out.push({ key: `src:${f.id}`, type: "source", group: "From documents", title: `${KIND_LABEL[f.kind] ?? f.kind}: ${f.title}`, detail: `${f.detail} (${r.file_name})`,
+          const also = raised.get(`${r.id}:${f.id}`) ?? 0;
+          out.push({ key: `src:${f.id}`, type: "source", group: "From documents", title: `${KIND_LABEL[f.kind] ?? f.kind}: ${f.title}`, detail: `${f.detail} (${r.file_name}${also ? `; also raised in ${also} other document${also === 1 ? "" : "s"}` : ""})`,
             market_id: r.market_id, due: /^\d{4}-\d{2}-\d{2}$/.test(f.due) ? f.due : null,
-            rank: f.severity === "critical" ? 5 : f.severity === "high" ? 30 : 55, href: "/documents",
+            rank: f.severity === "critical" ? 5 : f.severity === "high" ? 30 : f.severity === "low" ? 85 : 55, href: "/documents",
             inline: { api: "/api/admin/source/decide", run_id: r.id, finding_id: f.id, accept: KIND_LABEL[f.kind] ?? "Accept", keep: "Set aside" } });
         }
       for (const c of done as { id: string; status: string; confidence: string; evidence: string; evidence_date: string | null; actions: { id: string; title: string; market_id: string | null; due_date: string | null } | null }[]) {
