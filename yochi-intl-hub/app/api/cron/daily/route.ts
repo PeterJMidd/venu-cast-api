@@ -19,6 +19,7 @@ import { chaseWaits } from "@/lib/waits";
 import { expireDrafts } from "@/lib/outbox";
 import { findTidyUps } from "@/lib/hygiene";
 import { proposeRebalance } from "@/lib/workload";
+import { foldFindings } from "@/lib/docfold";
 import { mergeProposals } from "@/lib/proposalmerge";
 import { triageProposals } from "@/lib/proposaltriage";
 import { buildPack } from "@/lib/pnl";
@@ -187,6 +188,13 @@ export async function GET(req: Request) {
       (stats as Record<string, number>).proposals_resolved_flag = (await triageProposals(db, { limit: 60 })).resolved;
     } catch (e) {
       console.error("[daily] proposal merge", e instanceof Error ? e.message : e);
+    }
+    // document findings: fold repeats (versions / copies of the same document) and ones the Hub already covers
+    try {
+      const df = await foldFindings(db);
+      (stats as Record<string, number>).doc_findings_folded = df.into_finding + df.into_hub;
+    } catch (e) {
+      console.error("[daily] doc fold", e instanceof Error ? e.message : e);
     }
     // chase drafts for advisers / partners that have gone quiet (drafts only - never sent)
     try {
