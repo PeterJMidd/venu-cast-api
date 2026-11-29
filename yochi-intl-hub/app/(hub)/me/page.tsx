@@ -9,6 +9,7 @@ import { must, useActions, useMarkets, useMe } from "@/lib/hooks";
 import { dueState, fmtDate, streamLabel } from "@/lib/format";
 import ActionList from "@/components/ActionList";
 import { Empty, Kpi, Pill, Section } from "@/components/ui";
+import { CalendarSubscribe } from "@/components/CalendarSubscribe";
 
 export default function MyWork() {
   const { data: me } = useMe();
@@ -49,6 +50,7 @@ export default function MyWork() {
         <h1 className="text-2xl font-bold">My work{me?.full_name ? ` — ${me.full_name.split(" ")[0]}` : ""}</h1>
         <p className="text-sm text-gray-500">Everything assigned to you across the international markets.</p>
       </div>
+      <details className="text-sm"><summary className="cursor-pointer text-brand-700 underline">See your tasks in Outlook</summary><div className="mt-2"><CalendarSubscribe /></div></details>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Kpi label="Overdue" value={overdue.length} tone={overdue.length ? "red" : "green"} />
         <Kpi label="Due in 14 days" value={soon.length} tone={soon.length ? "amber" : "default"} />
