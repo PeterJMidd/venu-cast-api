@@ -7,6 +7,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
 import { rulesFor } from "./learning";
+import { selectAll } from "./pages";
 
 type Db = ReturnType<typeof sbAdmin>;
 export const RISK_WINDOW = 21;
@@ -49,10 +50,12 @@ type A = { id: string; title: string; description: string | null; due_date: stri
 export async function assessRisk(db: Db, opts: { limit?: number; ids?: string[]; force?: boolean; quiet?: boolean } = {}) {
   const today = melb();
   const horizon = melb(new Date(Date.now() + RISK_WINDOW * DAY));
-  let q = db.from("actions").select("id,title,description,due_date,priority,status,risk,risk_checked_at,assignee_id,created_at,market_id")
-    .not("status", "in", "(done,cancelled)").not("due_date", "is", null).lte("due_date", horizon);
-  if (opts.ids) q = q.in("id", opts.ids);
-  const { data } = await q.order("due_date").limit(1000);
+  const data = await selectAll((a, b) => {
+    let q = db.from("actions").select("id,title,description,due_date,priority,status,risk,risk_checked_at,assignee_id,created_at,market_id")
+      .not("status", "in", "(done,cancelled)").not("due_date", "is", null).lte("due_date", horizon);
+    if (opts.ids) q = q.in("id", opts.ids);
+    return q.order("due_date").order("id").range(a, b);
+  });
   const todo = ((data ?? []) as A[]).filter((a) => opts.force || opts.ids || inWindow(a, today)).slice(0, opts.limit ?? 80);
   const stats = { checked: 0, on_track: 0, at_risk: 0, late: 0, newly: 0 };
   if (!todo.length) return stats;

@@ -8,6 +8,7 @@ import { sb } from "@/lib/supabase/client";
 import { must } from "@/lib/hooks";
 import { agreementTable } from "@/lib/recoutcome";
 import { Empty } from "@/components/ui";
+import { selectAll } from "@/lib/pages";
 
 type O = { source: string; title: string; rec_action: string; rec_confidence: string; rec_reason: string | null; decision: string; agreed: boolean; decided_by: string | null; decided_at: string };
 const SOURCES: [string, string][] = [["document", "Document findings"], ["compliance", "Compliance dates"], ["urgent", "Urgent problems"], ["fee", "Fee terms"], ["contact", "Suggested contacts"], ["proposal", "Email proposals"], ["all", "All"]];
@@ -16,7 +17,7 @@ const CONF: [string, string][] = [["high", "High"], ["medium", "Medium"], ["low"
 export function RecAgreement() {
   const { data: rows = [], isLoading } = useQuery({
     queryKey: ["rec_outcomes"],
-    queryFn: async () => (await must(sb().from("rec_outcomes").select("source,title,rec_action,rec_confidence,rec_reason,decision,agreed,decided_by,decided_at").order("decided_at", { ascending: false }).limit(3000))) as O[],
+    queryFn: async () => (await selectAll((a, b) => sb().from("rec_outcomes").select("source,title,rec_action,rec_confidence,rec_reason,decision,agreed,decided_by,decided_at").order("decided_at", { ascending: false }).order("id").range(a, b))) as O[],
   });
   if (isLoading) return <p className="text-sm text-gray-500">Loading…</p>;
   if (!rows.length) return <Empty>No decisions on recommended items yet. Each one you make in Decisions is counted here.</Empty>;

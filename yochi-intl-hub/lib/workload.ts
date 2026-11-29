@@ -4,6 +4,7 @@
 //  tasks to a teammate with room (within the team split) or pushing back a date that is not a compliance deadline;
 //  tasks with no person (unassigned or a placeholder label) get an owner proposed. Suggestions go to Decisions as task tidy-ups.
 import type { sbAdmin } from "./supabase/server";
+import { selectAll } from "./pages";
 
 type Db = ReturnType<typeof sbAdmin>;
 const DAY = 86400_000;
@@ -61,7 +62,7 @@ export async function proposeRebalance(db: Db) {
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Australia/Melbourne" });
   const [{ data: team }, { data: open }, { data: pending }, { data: dismissed }, { data: markets }] = await Promise.all([
     db.from("profiles").select("id,full_name,email,weekly_capacity").eq("is_active", true).not("weekly_capacity", "is", null),
-    db.from("actions").select("id,title,stream,market_id,assignee_id,assignee_text,due_date,priority,risk,risk_note").not("status", "in", "(done,cancelled)").limit(2000),
+    selectAll((a, b) => db.from("actions").select("id,title,stream,market_id,assignee_id,assignee_text,due_date,priority,risk,risk_note").not("status", "in", "(done,cancelled)").order("id").range(a, b)).then((data) => ({ data })),
     db.from("hygiene_findings").select("kind,action_id,assignee_id").eq("status", "pending"),
     db.from("hygiene_findings").select("kind,action_id").eq("status", "dismissed").in("kind", ["no_owner", "move_owner", "move_date"]).limit(500),
     db.from("markets").select("id,code"),
@@ -155,7 +156,7 @@ export async function proposeOwners(db: Db) {
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Australia/Melbourne" });
   const [{ data: team }, { data: open }, { data: pending }, { data: dismissed }, { data: markets }] = await Promise.all([
     db.from("profiles").select("id,full_name,email,weekly_capacity").eq("is_active", true).not("weekly_capacity", "is", null),
-    db.from("actions").select("id,title,description,stream,market_id,assignee_id,assignee_text,due_date,priority,risk").not("status", "in", "(done,cancelled)").limit(2000),
+    selectAll((a, b) => db.from("actions").select("id,title,description,stream,market_id,assignee_id,assignee_text,due_date,priority,risk").not("status", "in", "(done,cancelled)").order("id").range(a, b)).then((data) => ({ data })),
     db.from("hygiene_findings").select("kind,action_id").eq("status", "pending"),
     db.from("hygiene_findings").select("kind,action_id").eq("status", "dismissed").eq("kind", "no_owner").limit(500),
     db.from("markets").select("id,code"),

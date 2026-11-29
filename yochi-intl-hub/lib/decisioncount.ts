@@ -2,6 +2,7 @@
 // for the weekly briefing and the daily digest.
 import type { sbAdmin } from "./supabase/server";
 import { isFeeNoise } from "./feenoise";
+import { selectAll } from "./pages";
 
 type Db = ReturnType<typeof sbAdmin>;
 type F = { kind: string; title: string; decision: string | null; hub?: { next_due?: string | null } | null;
@@ -47,7 +48,7 @@ export async function summariseDecisions(db: Db): Promise<DecisionSummary> {
   for (const r of latest((fv ?? []) as { market_id: string | null; created_at: string; executed: boolean | null; findings: (F & { agreement?: { rate_pct?: number | null; amount?: number | null; basis?: string | null } })[] }[]))
     add("Fee terms vs agreements", r.executed === false ? ((r.findings ?? []).some((f) => !f.decision && f.kind !== "match") ? 1 : 0) : (r.findings ?? []).filter((f) => !isFeeNoise(f)).length);
   add("Late-payment terms", terms ?? 0);
-  const { data: srcs } = await db.from("source_reviews").select("findings").limit(1000);
+  const { data: srcs } = await selectAll((a, b) => db.from("source_reviews").select("findings").order("id").range(a, b)).then((data) => ({ data }));
   add("From documents", (srcs ?? []).reduce((a, r) => a + ((r.findings ?? []) as { decision: string | null }[]).filter((f) => !f.decision).length, 0));
   add("Tasks proposed from email", props ?? 0);
   add("Suggested contacts", contacts ?? 0);

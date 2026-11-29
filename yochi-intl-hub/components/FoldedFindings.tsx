@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { sb } from "@/lib/supabase/client";
 import { must, useInvalidate, useMarkets } from "@/lib/hooks";
+import { selectAll } from "@/lib/pages";
 
 type R = { id: string; market_id: string | null; file_name: string; web_url: string | null;
   findings: { id: string; title: string; decision: string | null; fold?: { reason: string; target_title?: string } | null }[] };
@@ -18,7 +19,7 @@ export function FoldedFindings() {
   const [msg, setMsg] = useState<string | null>(null);
   const { data: rows = [] } = useQuery({
     queryKey: ["source_reviews", "folded"],
-    queryFn: async () => (await must(sb().from("source_reviews").select("id,market_id,file_name,web_url,findings").limit(2000))) as R[],
+    queryFn: async () => (await selectAll((a, b) => sb().from("source_reviews").select("id,market_id,file_name,web_url,findings").order("id").range(a, b))) as R[],
   });
   const folded = useMemo(() => rows.flatMap((r) => (r.findings ?? []).filter((f) => f.decision?.startsWith("folded")).map((f) => ({ r, f }))), [rows]);
   const mk = (id: string | null) => (id ? markets.find((m) => m.id === id)?.code ?? "" : "Group");

@@ -49,7 +49,7 @@ health check, missed-email catch-up, risk sanity check and plan guidance notes.
 | Email | `emailscan.ts`, `emailrun.ts`, `proposalmerge.ts` (fold repeats), `proposaltriage.ts` (stale check, bulk decide) |
 | Documents | `sourcesync.ts` (inventory, review, Word/PowerPoint text fallback), `docfold.ts`, `recommend.ts` |
 | Compliance and money | `obligationverify.ts`, `feecheck.ts`, `feeverify.ts`, `feeschedule.ts`, `lateinterest.ts`, `wht*.ts`, `recharges.ts`, `pnl.ts` |
-| Scheduling | `stepsplan.ts` (which steps, in what order, how a day is judged), `dailysteps.ts` (runs them), `health.ts`, `pages.ts` (`selectAll` / `selectIn` past the 1,000-row cap) |
+| Scheduling | `stepsplan.ts` (which steps, in what order, how a day is judged), `dailysteps.ts` (runs them), `health.ts`, `pages.ts` (`selectAll` / `selectIn` / `selectInAll` past the 1,000-row cap) |
 | Tasks | `agent.ts` (agent loop + tools), `agentqueue.ts`, `donedetect.ts`, `waits.ts`, `hygiene.ts`, `workload.ts`, `riskradar.ts`, `dailyimprove.ts` |
 | Decisions | `decisions.ts` (the queue), `decisioncount.ts`, `decisions-rec.ts`, `recoutcome.ts` |
 | Learning | `learning.ts` (rules from corrections; ignores decisions "by Claude for ...") , `knowledgegen.ts` (playbooks) |
@@ -79,7 +79,7 @@ health check, missed-email catch-up, risk sanity check and plan guidance notes.
 
 ## Traps (learned the hard way)
 - supabase-js `.in(col, ids)` with thousands of ids overflows the URL and **returns nothing** - chunk to ~150.
-- A plain `select` stops at **1,000 rows**, and `.limit(5000)` does not lift it - use `selectAll` (lib/pages.ts) when a table can be larger
+- A plain `select` stops at **1,000 rows**, and `.limit(5000)` does not lift it - use `selectAll` (lib/pages.ts) when a table can be larger. Every read of a table that can grow (tasks, emails, SharePoint files, reviews, audit log, checklist, events) now pages, with a tie-break `.order("id")` so pages don't skip rows; `npm test` fails if any `.limit()` asks for more than 1,000
   (email_items, source_files and audit_log already are; notify_outbox grows ~200 a day).
 - `.neq(col, x)` drops rows where the column is NULL - filter in code.
 - Next.js 14 caches fetches on Vercel: every API route sets `fetchCache = "force-no-store"`; Graph calls use `cache: "no-store"`.

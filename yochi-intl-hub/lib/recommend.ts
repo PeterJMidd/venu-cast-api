@@ -7,6 +7,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
 import { rulesFor } from "./learning";
+import { selectAll } from "./pages";
 
 type Db = ReturnType<typeof sbAdmin>;
 const cut = (s: unknown, n: number) => { const t = String(s ?? ""); return t.length > n ? `${t.slice(0, n)}…` : t; };
@@ -27,7 +28,7 @@ export const bulkReady = (r: { confidence?: string } | null | undefined) => r?.c
 type F = { id: string; kind: string; title: string; detail: string; evidence?: string; severity: string; due?: string; field?: string; value?: string; decision: string | null; rec?: Rec | null };
 
 export async function recommendFindings(db: Db, opts: { limit?: number; force?: boolean } = {}) {
-  const { data: rvs } = await db.from("source_reviews").select("id,market_id,file_name,findings").limit(2000);
+  const { data: rvs } = await selectAll((a, b) => db.from("source_reviews").select("id,market_id,file_name,findings").order("id").range(a, b)).then((data) => ({ data }));
   const todo: { rid: string; market_id: string | null; file: string; f: F }[] = [];
   for (const r of rvs ?? []) for (const f of (r.findings ?? []) as F[]) if (!f.decision && (opts.force || !f.rec)) todo.push({ rid: r.id, market_id: r.market_id, file: r.file_name, f });
   const stats = { checked: 0, accept: 0, keep: 0, high: 0 };
@@ -102,7 +103,7 @@ export async function recommendContacts(db: Db, opts: { force?: boolean } = {}) 
   const { data: cs } = await q.limit(300);
   const stats = { checked: 0, accept: 0, keep: 0, high: 0 };
   if (!cs?.length) return stats;
-  const { data: known } = await db.from("contacts").select("full_name,organisation,email").eq("approved", true).limit(2000);
+  const { data: known } = await selectAll((a, b) => db.from("contacts").select("full_name,organisation,email").eq("approved", true).order("id").range(a, b)).then((data) => ({ data }));
   const { data: firms } = await db.from("firms").select("name,category,email_domains").limit(500);
   const rules = await rulesFor(db, ["email_triage", "general"], { allMarkets: true });
   const client = new Anthropic();

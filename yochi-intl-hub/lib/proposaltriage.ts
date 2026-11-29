@@ -9,6 +9,7 @@ import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
 import { rulesFor } from "./learning";
 import { followKeeper } from "./proposalmerge";
+import { selectAll } from "./pages";
 
 type Db = ReturnType<typeof sbAdmin>;
 const cut = (s: unknown, n: number) => { const t = String(s ?? ""); return t.length > n ? `${t.slice(0, n)}…` : t; };
@@ -46,7 +47,7 @@ export async function triageProposals(db: Db, opts: { limit?: number; batch?: nu
   if (!props.length) return stats;
   const [{ data: markets }, { data: tasks }] = await Promise.all([
     db.from("markets").select("id,code"),
-    db.from("actions").select("id,market_id,title,status,completed_at").neq("status", "cancelled").limit(2000),
+    selectAll((a, b) => db.from("actions").select("id,market_id,title,status,completed_at").neq("status", "cancelled").order("id").range(a, b)).then((data) => ({ data })),
   ]);
   const code = (id: string | null) => markets?.find((m) => m.id === id)?.code ?? "GROUP";
   const rules = await rulesFor(db, ["email_triage", "general"], { allMarkets: true });

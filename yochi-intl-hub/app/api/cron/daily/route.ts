@@ -10,6 +10,7 @@ import { runRecharges } from "@/lib/recharges";
 import { runWht } from "@/lib/wht";
 import { summariseDecisions } from "@/lib/decisioncount";
 import { planDay } from "@/lib/dailysteps";
+import { selectAll } from "@/lib/pages";
 
 export const fetchCache = "force-no-store";
 export const maxDuration = 800;
@@ -93,8 +94,8 @@ export async function GET(req: Request) {
     const { data: people } = await db.from("profiles").select("*").eq("is_active", true).eq("digest_opt_in", true);
     const { data: markets } = await db.from("markets").select("id,name,code,rag,stage,next_milestone").eq("is_active", true).eq("confirmed", true).order("sort");
     const { data: access } = await db.from("market_access").select("*");
-    const { data: open } = await db.from("actions").select("id,title,due_date,market_id,assignee_id,status,requested_by,created_at")
-      .not("status", "in", "(done,cancelled)").limit(5000);
+    const open = await selectAll((a, b) => db.from("actions").select("id,title,due_date,market_id,assignee_id,status,requested_by,created_at")
+      .not("status", "in", "(done,cancelled)").order("id").range(a, b));
     const name = (id: string | null) => markets?.find((m) => m.id === id)?.name ?? "Group-wide";
     const todayIso = iso(today);
     const in7 = iso(new Date(today.getTime() + 7 * 86400_000));

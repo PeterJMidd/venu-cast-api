@@ -11,6 +11,7 @@ import { sb } from "@/lib/supabase/client";
 import { must, useInvalidate, useMe, useProfiles } from "@/lib/hooks";
 import { loadGrid, overBy, weekStart } from "@/lib/workload";
 import { Empty, Section } from "@/components/ui";
+import { selectAll } from "@/lib/pages";
 
 type T = { id: string; title: string; assignee_id: string | null; assignee_text: string | null; due_date: string | null; risk: string | null };
 const WEEKS = 6;
@@ -21,7 +22,7 @@ export default function WorkloadPage() {
   const invalidate = useInvalidate();
   const { data: tasks = [], isLoading } = useQuery({
     queryKey: ["actions", "workload"],
-    queryFn: async () => (await must(sb().from("actions").select("id,title,assignee_id,assignee_text,due_date,risk").not("status", "in", "(done,cancelled)").limit(3000))) as T[],
+    queryFn: async () => (await selectAll((a, b) => sb().from("actions").select("id,title,assignee_id,assignee_text,due_date,risk").not("status", "in", "(done,cancelled)").order("id").range(a, b))) as T[],
   });
   const { data: moves = [] } = useQuery({
     queryKey: ["hygiene_findings", "workload"],

@@ -10,6 +10,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
 import { rulesFor } from "./learning";
+import { selectAll } from "./pages";
 import { pushComment } from "./asanacomments";
 import { recordWait } from "./waits";
 
@@ -52,10 +53,12 @@ export function routeVerdict(v: { verdict: string; confidence: string }, deadlin
 export async function detectDone(db: Db, opts: { limit?: number; actionIds?: string[]; dry?: boolean; force?: boolean } = {}) {
   const stats = { looked: 0, closed: 0, to_decide: 0, partly: 0, errors: 0, preview: [] as { task: string; route: string; verdict: string; confidence: string; evidence: string; waiting: string }[] };
   const lookback = new Date(Date.now() - 30 * 86400_000).toISOString();
-  let q = db.from("actions").select("id,title,description,due_date,created_at,done_checked_at,market_id,stream,status,assignee_text,profiles:assignee_id(full_name),markets(code,name)")
-    .not("status", "in", "(done,cancelled)").limit(2000);
-  if (opts.actionIds?.length) q = q.in("id", opts.actionIds);
-  const { data: open } = await q;
+  const open = await selectAll((a, b) => {
+    let q = db.from("actions").select("id,title,description,due_date,created_at,done_checked_at,market_id,stream,status,assignee_text,profiles:assignee_id(full_name),markets(code,name)")
+      .not("status", "in", "(done,cancelled)");
+    if (opts.actionIds?.length) q = q.in("id", opts.actionIds);
+    return q.order("id").range(a, b);
+  });
   if (!open?.length) return stats;
   const ids = open.map((a) => a.id);
   // latest evidence per task (in chunks: long .in() lists overflow the request)
@@ -63,13 +66,13 @@ export async function detectDone(db: Db, opts: { limit?: number; actionIds?: str
   const bump = (id: string, at: string) => { if (at > (latest.get(id) ?? "")) latest.set(id, at); };
   for (let i = 0; i < ids.length; i += 150) {
     const chunk = ids.slice(i, i + 150);
-    const [{ data: cm }, { data: em }, { data: dl }] = await Promise.all([
-      db.from("comments").select("action_id,created_at,author_text").in("action_id", chunk).gte("created_at", lookback),
-      db.from("email_items").select("action_id,created_at").in("action_id", chunk).gte("created_at", lookback),
+    const [cm, em, { data: dl }] = await Promise.all([   // comments + emails on 150 tasks can pass the 1,000-row cap: page them
+      selectAll((a, b) => db.from("comments").select("action_id,created_at,author_text").in("action_id", chunk).gte("created_at", lookback).order("id").range(a, b)),
+      selectAll((a, b) => db.from("email_items").select("action_id,created_at").in("action_id", chunk).gte("created_at", lookback).order("id").range(a, b)),
       db.from("document_links").select("action_id,documents(created_at)").in("action_id", chunk),
     ]);
-    for (const c of cm ?? []) if (c.author_text !== HUB_AUTHOR) bump(c.action_id, c.created_at);   // (.neq would also drop people's comments: author_text is null)
-    for (const e of em ?? []) if (e.action_id) bump(e.action_id, e.created_at);
+    for (const c of cm) if (c.author_text !== HUB_AUTHOR) bump(c.action_id, c.created_at);   // (.neq would also drop people's comments: author_text is null)
+    for (const e of em) if (e.action_id) bump(e.action_id, e.created_at);
     for (const d of (dl ?? []) as unknown as { action_id: string; documents: { created_at: string } | null }[]) if (d.documents && d.documents.created_at >= lookback) bump(d.action_id, d.documents.created_at);
   }
   const todo = open.filter((a) => (opts.force ? latest.has(a.id) : needsCheck(a, latest.get(a.id) ?? null)))

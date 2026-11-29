@@ -10,6 +10,8 @@
 // on this task and similar ones, lessons written up from finished tasks, and the playbooks.
 import type { sbAdmin } from "./supabase/server";
 import { BULK_NOTE } from "./agentqueue";
+import { selectInAll } from "./pages";
+import { selectAll } from "./pages";
 
 type Db = ReturnType<typeof sbAdmin>;
 const DAY = 86400_000;
@@ -23,20 +25,18 @@ const latest = (rows: { action_id: string; at: string }[] | null) => {
 };
 
 export async function selectDaily(db: Db, now = Date.now(), caps = { refresh: 20, progress: 10 }) {
-  const { data: acts } = await db.from("actions").select("id,due_date,status,assignee_id").in("status", ["open", "in_progress", "waiting"]).limit(2000);
+  const { data: acts } = await selectAll((a, b) => db.from("actions").select("id,due_date,status,assignee_id").in("status", ["open", "in_progress", "waiting"]).order("id").range(a, b)).then((data) => ({ data }));
   const ids = (acts ?? []).map((a) => a.id);
   if (!ids.length) return { refresh: [] as string[], progress: [] as string[] };
-  const chunk = async <T,>(f: (part: string[]) => PromiseLike<{ data: T[] | null }>) => {
-    const out: T[] = [];
-    for (let i = 0; i < ids.length; i += 200) out.push(...((await f(ids.slice(i, i + 200))).data ?? []));
-    return out;
-  };
+  // split the ids (long .in() lists overflow the request) and page each part (emails on 150 tasks can pass 1,000 rows)
+  const chunk = <T,>(f: (part: string[]) => { range: (a: number, b: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }> }) =>
+    selectInAll<T>(ids, (part, a, b) => f(part).range(a, b));
   const [plans, comments, guidance, emails, runs] = await Promise.all([
-    chunk<{ action_id: string; updated_at: string }>((p) => db.from("action_plans").select("action_id,updated_at").in("action_id", p)),
-    chunk<{ action_id: string; created_at: string; author_text: string | null }>((p) => db.from("comments").select("action_id,created_at,author_text").in("action_id", p).gte("created_at", new Date(now - 60 * DAY).toISOString())),
-    chunk<{ action_id: string; updated_at: string }>((p) => db.from("action_guidance").select("action_id,updated_at").in("action_id", p)),
-    chunk<{ action_id: string; received_at: string }>((p) => db.from("email_items").select("action_id,received_at").in("action_id", p)),
-    chunk<{ action_id: string; mode: string; status: string; created_at: string }>((p) => db.from("agent_runs").select("action_id,mode,status,created_at").in("action_id", p).gte("created_at", new Date(now - 14 * DAY).toISOString())),
+    chunk<{ action_id: string; updated_at: string }>((p) => db.from("action_plans").select("action_id,updated_at").in("action_id", p).order("id")),
+    chunk<{ action_id: string; created_at: string; author_text: string | null }>((p) => db.from("comments").select("action_id,created_at,author_text").in("action_id", p).gte("created_at", new Date(now - 60 * DAY).toISOString()).order("id")),
+    chunk<{ action_id: string; updated_at: string }>((p) => db.from("action_guidance").select("action_id,updated_at").in("action_id", p).order("id")),
+    chunk<{ action_id: string; received_at: string }>((p) => db.from("email_items").select("action_id,received_at").in("action_id", p).order("id")),
+    chunk<{ action_id: string; mode: string; status: string; created_at: string }>((p) => db.from("agent_runs").select("action_id,mode,status,created_at").in("action_id", p).gte("created_at", new Date(now - 14 * DAY).toISOString()).order("id")),
   ]);
   const planAt = latest(plans.map((p) => ({ action_id: p.action_id, at: p.updated_at })));
   // the agent's own notes are not "new information"

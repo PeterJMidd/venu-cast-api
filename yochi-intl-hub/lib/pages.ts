@@ -12,6 +12,14 @@ export async function selectAll<T>(page: (from: number, to: number) => Page<T>, 
   }
 }
 
+// Both at once: split the ids, and page each part (one part can still match more than 1,000 rows, e.g. emails on
+// 150 tasks).
+export async function selectInAll<T>(ids: string[], page: (ids: string[], from: number, to: number) => Page<T>, size = 150): Promise<T[]> {
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += size) { const part = ids.slice(i, i + size); out.push(...(await selectAll((a, b) => page(part, a, b)))); }
+  return out;
+}
+
 // `.in(col, ids)` with many ids overflows the request URL and returns nothing: split the ids.
 export async function selectIn<T>(ids: string[], page: (ids: string[]) => Page<T>, size = 150): Promise<T[]> {
   const out: T[] = [];

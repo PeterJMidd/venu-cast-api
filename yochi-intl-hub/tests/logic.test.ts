@@ -450,3 +450,36 @@ test("morning steps: a day is judged on its own steps and must finish by 11am", 
   assert.equal(dayStatus([], "2026-11-30", 9).status, "warn");
   assert.equal(dayStatus([row("tidy", "done", "2026-11-29")], "2026-11-30", 10).status, "warn");   // today's never queued
 });
+
+// ---- the 1,000-row cap: one request returns at most 1,000 rows (Supabase max_rows), and asking for more is silently
+// cut off. A read that needs more must page with selectAll / selectInAll (lib/pages.ts). ----
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { selectAll, selectInAll } from "../lib/pages";
+
+test("no read asks for more than 1,000 rows in one request", () => {
+  const files: string[] = [];
+  const walk = (d: string) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else if (/\.tsx?$/.test(f)) files.push(p); } };
+  for (const d of ["lib", "app", "components"]) walk(d);
+  const bad: string[] = [];
+  for (const f of files) readFileSync(f, "utf8").split("\n").forEach((l, i) => {
+    for (const m of l.matchAll(/\.limit\((\d+)\)|\.range\(0, (\d+)\)/g)) if (Number(m[1] ?? m[2]) > 1000) bad.push(`${f}:${i + 1}`);
+  });
+  assert.deepEqual(bad, []);
+});
+
+test("selectAll pages until a short page; selectInAll pages each id chunk", async () => {
+  const rows = Array.from({ length: 2345 }, (_, i) => i);
+  const calls: [number, number][] = [];
+  const all = await selectAll((a, b) => { calls.push([a, b]); return Promise.resolve({ data: rows.slice(a, b + 1), error: null }); });
+  assert.equal(all.length, 2345);
+  assert.deepEqual(calls, [[0, 999], [1000, 1999], [2000, 2999]]);
+  const ids = Array.from({ length: 400 }, (_, i) => `id${i}`);
+  const perId = 5;   // 150 ids x 15 rows = 2,250 rows in one chunk: more than one page
+  const got = await selectInAll(ids, (part, a, b) => {
+    const r = part.flatMap((id) => Array.from({ length: perId * 3 }, (_, k) => `${id}:${k}`));
+    return Promise.resolve({ data: r.slice(a, b + 1), error: null });
+  });
+  assert.equal(got.length, 400 * perId * 3);
+  await assert.rejects(selectAll(() => Promise.resolve({ data: null, error: { message: "boom" } })), /boom/);
+});

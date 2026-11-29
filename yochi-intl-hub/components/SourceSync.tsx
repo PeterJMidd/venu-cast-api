@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { sb } from "@/lib/supabase/client";
 import { must, useInvalidate, useMarkets, useMe } from "@/lib/hooks";
 import { localDay, fmtDate } from "@/lib/format";
+import { selectAll } from "@/lib/pages";
 
 type Run = { started_at: string; finished_at: string | null; files: number | null; new_files: number | null; changed: number | null; removed: number | null; error: string | null };
 type Rv = { id: string; market_id: string | null; file_name: string; web_url: string | null; summary: string | null; findings: { decision: string | null }[]; created_at: string };
@@ -23,7 +24,7 @@ export default function SourceSync() {
       const s = sb();
       const [runs, counts, reviews] = await Promise.all([
         must(s.from("source_runs").select("*").order("started_at", { ascending: false }).limit(1)),
-        must(s.from("source_files").select("review_status").is("deleted_at", null)),
+        selectAll((a, b) => s.from("source_files").select("review_status").is("deleted_at", null).order("item_id").range(a, b)),   // 1,800+ files
         must(s.from("source_reviews").select("id,market_id,file_name,web_url,summary,findings,created_at").order("created_at", { ascending: false }).limit(12)),
       ]);
       const by: Record<string, number> = {};
