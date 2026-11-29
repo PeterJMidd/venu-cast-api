@@ -11,7 +11,7 @@ import type { Action } from "@/lib/types";
 
 type Run = { id: string; mode: string; question: string | null; status: string; output: string | null; error: string | null;
   sources: { kind: string; title: string; url?: string }[]; steps: { tool: string }[]; created_at: string };
-type Draft = { id: string; to_addresses: string | null; cc_addresses: string | null; subject: string; body: string; status: string; created_at: string };
+export type Draft = { id: string; to_addresses: string | null; cc_addresses: string | null; subject: string; body: string; status: string; created_at: string };
 type Routine = { id: string; name: string; instruction: string; cadence: string; next_run_on: string; is_active: boolean };
 
 const LABEL: Record<string, string> = { propose: "Plan", research: "Research", execute: "Done for you", routine: "Routine run" };

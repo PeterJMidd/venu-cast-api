@@ -11,6 +11,7 @@ import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
 import { rulesFor } from "./learning";
 import { pushComment } from "./asanacomments";
+import { recordWait } from "./waits";
 
 type Db = ReturnType<typeof sbAdmin>;
 export const HUB_AUTHOR = "Hub (done check)";
@@ -26,6 +27,11 @@ const Verdicts = z.object({
     evidence_url: z.string().describe("link of the email or document holding the evidence, or \"\""),
     evidence_date: z.string().describe("YYYY-MM-DD the thing happened, or \"\""),
     remaining: z.string().describe("for partly: the step still left and who owns it; otherwise \"\""),
+    waiting_on: z.enum(["external", "internal", "none"]).describe("if the task is not done: is the next step blocked on someone answering or acting? external = adviser, partner, bank, authority, landlord; internal = someone at Yo-Chi (e.g. a signature or approval); none = the owner can just do it"),
+    waiting_on_name: z.string().describe("person (and firm) we are waiting on, or \"\""),
+    waiting_on_email: z.string().describe("their email address if it appears in the evidence, else \"\""),
+    waiting_for: z.string().describe("what exactly we are waiting for, or \"\""),
+    waiting_since: z.string().describe("YYYY-MM-DD we asked / handed it to them, or \"\""),
   })),
 });
 
@@ -43,8 +49,8 @@ export function routeVerdict(v: { verdict: string; confidence: string }, deadlin
   return "none";
 }
 
-export async function detectDone(db: Db, opts: { limit?: number; actionIds?: string[]; dry?: boolean } = {}) {
-  const stats = { looked: 0, closed: 0, to_decide: 0, partly: 0, errors: 0, preview: [] as { task: string; route: string; verdict: string; confidence: string; evidence: string }[] };
+export async function detectDone(db: Db, opts: { limit?: number; actionIds?: string[]; dry?: boolean; force?: boolean } = {}) {
+  const stats = { looked: 0, closed: 0, to_decide: 0, partly: 0, errors: 0, preview: [] as { task: string; route: string; verdict: string; confidence: string; evidence: string; waiting: string }[] };
   const lookback = new Date(Date.now() - 30 * 86400_000).toISOString();
   let q = db.from("actions").select("id,title,description,due_date,created_at,done_checked_at,market_id,stream,status,assignee_text,profiles:assignee_id(full_name),markets(code,name)")
     .not("status", "in", "(done,cancelled)").limit(2000);
@@ -66,7 +72,7 @@ export async function detectDone(db: Db, opts: { limit?: number; actionIds?: str
     for (const e of em ?? []) if (e.action_id) bump(e.action_id, e.created_at);
     for (const d of (dl ?? []) as unknown as { action_id: string; documents: { created_at: string } | null }[]) if (d.documents && d.documents.created_at >= lookback) bump(d.action_id, d.documents.created_at);
   }
-  const todo = open.filter((a) => needsCheck(a, latest.get(a.id) ?? null))
+  const todo = open.filter((a) => (opts.force ? latest.has(a.id) : needsCheck(a, latest.get(a.id) ?? null)))
     .sort((a, b) => (latest.get(b.id) ?? "").localeCompare(latest.get(a.id) ?? "")).slice(0, opts.limit ?? 24);
   if (!todo.length) return stats;
 
@@ -102,6 +108,7 @@ DOCUMENTS: ${JSON.stringify(((docs ?? []) as unknown as { documents: Record<stri
         messages: [{ role: "user", content: `${rules}You check whether tasks in the Yo-Chi International Hub are now complete, from the evidence attached to each. Today is ${today}.
 A task is DONE only when the evidence shows its outcome actually happened - filed/lodged, paid/received, signed/executed, sent, confirmed in writing - for THIS task's occurrence or period (check dates against the task's due date and creation date; an older filing for an earlier period does not complete a new one). A promise, a plan, a draft, "will do", a request, or an unanswered question is NOT done. "Partly" = a real step happened but something specific is still left. When unsure, say not_done.
 Use high confidence only for an explicit statement from someone who would know (the adviser, the authority's acknowledgement, the bank/payment record, the signed document, the owner saying it's done).
+Also say what each unfinished task is waiting on, if anyone: the party whose reply or action the next step depends on (use the email address from the evidence when you can).
 Return one result per task.
 
 ${blocks.join("\n\n")}` }],
@@ -112,9 +119,12 @@ ${blocks.join("\n\n")}` }],
         stats.looked++;
         const v = x.results.find((r) => r.action_id === a.id);
         const route = v ? routeVerdict(v, deadlineLinked.has(a.id)) : "none";
-        if (opts.dry) { if (v) stats.preview.push({ task: a.title, route, verdict: v.verdict, confidence: v.confidence, evidence: v.evidence || v.remaining }); continue; }
+        if (opts.dry) { if (v) stats.preview.push({ task: a.title, route, verdict: v.verdict, confidence: v.confidence, evidence: v.evidence || v.remaining, waiting: v.waiting_on === "none" ? "" : `${v.waiting_on}: ${v.waiting_on_name} <${v.waiting_on_email}> for ${v.waiting_for} since ${v.waiting_since}` }); continue; }
         await db.from("actions").update({ done_checked_at: new Date().toISOString() }).eq("id", a.id);
         if (!v) continue;
+        // what the task is blocked on (cleared when done or no longer waiting)
+        await recordWait(db, a, v.verdict !== "done" && v.waiting_on !== "none" && v.waiting_on_name && v.waiting_for
+          ? { type: v.waiting_on as "external" | "internal", name: v.waiting_on_name, email: v.waiting_on_email, waiting_for: v.waiting_for, since: v.waiting_since } : null).catch((e) => console.error("[waits]", e));
         if (route === "none") continue;
         const row = { action_id: a.id, verdict: v.verdict === "done" ? "done" : "partly", confidence: v.confidence === "high" ? "high" : "medium", evidence: cut(v.evidence, 2000),
           evidence_url: v.evidence_url || null, evidence_date: /^\d{4}-\d{2}-\d{2}$/.test(v.evidence_date) ? v.evidence_date : null, remaining: v.remaining || null };

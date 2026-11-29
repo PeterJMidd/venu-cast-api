@@ -15,6 +15,7 @@ import { summariseDecisions } from "@/lib/decisioncount";
 import { queueRefreshes } from "@/lib/knowledgegen";
 import { runDailyImprovement } from "@/lib/dailyimprove";
 import { runLearning } from "@/lib/learning";
+import { chaseWaits } from "@/lib/waits";
 import { buildPack } from "@/lib/pnl";
 import { generateBriefing, mondayOf } from "@/lib/briefing";
 import { buildGroupReview, buildMarketReview, reviewableMarkets } from "@/lib/review";
@@ -164,6 +165,14 @@ export async function GET(req: Request) {
       (stats as Record<string, number>).rules_learned = lr.new_rules;
     } catch (e) {
       console.error("[daily] learning", e instanceof Error ? e.message : e);
+    }
+    // chase drafts for advisers / partners that have gone quiet (drafts only - never sent)
+    try {
+      const ch = await chaseWaits(db);
+      (stats as Record<string, number>).chase_drafts = ch.drafts;
+      (stats as Record<string, number>).waits_escalated = ch.escalated;
+    } catch (e) {
+      console.error("[daily] chases", e instanceof Error ? e.message : e);
     }
     try {
       const { data: admin } = await db.from("profiles").select("id").eq("role", "admin").eq("is_active", true).order("created_at").limit(1).maybeSingle();
