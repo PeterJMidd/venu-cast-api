@@ -4,6 +4,7 @@
 //  2. The Hub's email feed: people who write from that partner's domain
 // New people are added as SUGGESTED contacts (approved = false) linked to the market;
 // a person approves them in Decisions or on the Contacts page.
+import { selectAll } from "./pages";
 import type { sbAdmin } from "./supabase/server";
 import { lakeQuery } from "./lake";
 
@@ -43,9 +44,10 @@ export async function findPartnerContacts(db: Db) {
     for (const x of xero) candidates.set(x.email, { name: SHARED.test(x.email.split("@")[0]) ? `${x.name} (accounts)` : nameFrom(x.email),
       role: "Accounts - receives our invoices (Xero)", note: `Email on the Xero customer record "${x.name}" in Yochi IP.`, last: null });
     if (domains.size) {
-      const { data: mails } = await db.from("email_items").select("from_address,from_name,received_at").gte("received_at", since).not("from_address", "is", null).limit(5000);
+      const mails = await selectAll<{ from_address: string; from_name: string | null; received_at: string }>((x, y) =>
+        db.from("email_items").select("from_address,from_name,received_at").gte("received_at", since).not("from_address", "is", null).order("id").range(x, y));   // can pass 1,000 rows
       const bySender = new Map<string, { name: string | null; n: number; last: string }>();
-      for (const e of mails ?? []) {
+      for (const e of mails) {
         const a = String(e.from_address).toLowerCase();
         if (!domains.has(domainOf(a))) continue;
         const cur = bySender.get(a) ?? { name: e.from_name, n: 0, last: e.received_at };

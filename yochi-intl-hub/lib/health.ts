@@ -2,6 +2,7 @@
 // expected cadence, plus queues that should drain (agent runs, document reviews, compliance checks, Asana pushes,
 // notifications) and the morning outputs that should exist (metrics snapshot, risk ratings).
 import type { sbAdmin } from "./supabase/server";
+import { dayStatus, stepLabel, type StepRow } from "./stepsplan";
 
 type Db = ReturnType<typeof sbAdmin>;
 const MIN = 60_000;
@@ -11,6 +12,7 @@ export const JOBS: Record<string, { label: string; cadence: number }> = {
   agents: { label: "Agents, risk, done checks, documents (every 5 min)", cadence: 5 },
   notify: { label: "Task notifications (every 10 min)", cadence: 10 },
   asana: { label: "Asana sync (every 30 min)", cadence: 30 },
+  steps: { label: "Morning steps runner (every 5 min)", cadence: 5 },
   daily: { label: "Morning job (7:30am)", cadence: 1440 },
   exec: { label: "7am update to Peter", cadence: 1440 },
 };
@@ -90,6 +92,12 @@ export async function checkHealth(db: Db): Promise<Check[]> {
   q("Notifications waiting", notifyBacklog, 1, 20, "queued over an hour (only people who have signed in get email)", "Clear");
   out.push({ area: "Morning outputs", name: "Trends snapshot today", status: metricsToday ? "ok" : "warn", detail: metricsToday ? "Taken" : "Not taken yet today" });
   if (melbHour >= 8) out.push({ area: "Morning outputs", name: "Delivery-risk ratings", status: unrated > 10 ? "fail" : unrated ? "warn" : "ok", detail: unrated ? `${unrated} tasks due in 3 weeks not rated today` : "All rated today" });
+
+  // the morning job's queued steps (latest day): all done, none failed, finished by 11am
+  const { data: stepRows } = await db.from("daily_steps").select("*").gte("run_date", new Date(now - 3 * 24 * 60 * MIN).toISOString().slice(0, 10));
+  const ds = dayStatus((stepRows ?? []) as StepRow[], today, melbHour);
+  out.push({ area: "Morning outputs", name: "Morning steps", status: ds.status, detail: ds.detail });
+  for (const f of ds.failed) out.push({ area: "Morning outputs", name: `Step failed: ${stepLabel(f.step)}`, status: "fail", detail: String(f.error ?? "failed").slice(0, 200) });
 
   // the email feed: a weekday with no new email for a day usually means the Power Automate flow has stopped
   const { data: lastMail } = await db.from("email_items").select("created_at").order("created_at", { ascending: false }).limit(1).maybeSingle();

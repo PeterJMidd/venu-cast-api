@@ -5,6 +5,7 @@
 //  - findings already covered by an existing task / issue / deadline fold into it
 // A folded finding is recorded as "folded: ..." with no decision time, so the learning loop never reads it as a
 // person setting it aside. Every fold can be undone (unfoldFinding).
+import { selectIn } from "./pages";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
@@ -37,8 +38,9 @@ const Out = z.object({
 export async function foldFindings(db: Db, opts: { dry?: boolean; market?: string } = {}) {
   const { data: rvs } = await db.from("source_reviews").select("id,item_id,market_id,file_name,created_at,findings").limit(2000);
   const reviews = (rvs ?? []) as Review[];
-  const { data: files } = await db.from("source_files").select("item_id,path,modified_at");
-  const fileOf = new Map((files ?? []).map((f) => [f.item_id, f]));
+  const files = await selectIn<{ item_id: string; path: string; modified_at: string }>([...new Set(reviews.map((r) => r.item_id))], (ids) =>
+    db.from("source_files").select("item_id,path,modified_at").in("item_id", ids));
+  const fileOf = new Map(files.map((f) => [f.item_id, f]));
   const { data: markets } = await db.from("markets").select("id,code,name");
   const stats = { open_before: 0, into_finding: 0, into_hub: 0, by_market: {} as Record<string, number>, ops: [] as { file: string; title: string; to: string; reason: string }[] };
   const keyOf = new Map<string, { r: Review; f: Finding }>();

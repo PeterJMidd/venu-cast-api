@@ -3,47 +3,32 @@ import { heartbeat } from "@/lib/health";
 import { cronOk } from "@/lib/auth";
 import { actionRow, esc, sendMail, wrap } from "@/lib/mail";
 import { sbAdmin } from "@/lib/supabase/server";
-import { runAgent } from "@/lib/agent";
 import { signedInIds } from "@/lib/people";
 import { runFeeCheck } from "@/lib/feecheck";
 import { computeInterest } from "@/lib/lateinterest";
 import { runRecharges } from "@/lib/recharges";
 import { runWht } from "@/lib/wht";
-import { refreshFirms } from "@/lib/firms";
-import { findDuplicates } from "@/lib/contacttidy";
-import { suggestFirms } from "@/lib/firmsuggest";
-import { suggestXeroNames } from "@/lib/xeromatch";
-import { findPartnerContacts } from "@/lib/partnercontacts";
-import { inventorySources } from "@/lib/sourcesync";
 import { summariseDecisions } from "@/lib/decisioncount";
-import { queueRefreshes } from "@/lib/knowledgegen";
-import { runDailyImprovement } from "@/lib/dailyimprove";
-import { runLearning } from "@/lib/learning";
-import { chaseWaits } from "@/lib/waits";
-import { expireDrafts } from "@/lib/outbox";
-import { findTidyUps } from "@/lib/hygiene";
-import { proposeOwners, proposeRebalance } from "@/lib/workload";
-import { foldFindings } from "@/lib/docfold";
-import { recommendChecks, recommendContacts, recommendFindings } from "@/lib/recommend";
-import { mergeProposals } from "@/lib/proposalmerge";
-import { triageProposals } from "@/lib/proposaltriage";
-import { buildPack } from "@/lib/pnl";
-import { generateBriefing, mondayOf } from "@/lib/briefing";
-import { buildGroupReview, buildMarketReview, reviewableMarkets } from "@/lib/review";
+import { planDay } from "@/lib/dailysteps";
 
 export const fetchCache = "force-no-store";
 export const maxDuration = 800;
 export const dynamic = "force-dynamic";
 
-// 07:30 Melbourne (scheduled 20:30 UTC):
+// 07:30 Melbourne (scheduled 20:30 UTC; 06:30 in winter):
 //  1. roll recurring obligations forward into calendar events
-//  2. raise an action for each obligation entering its lead window
-//  3. send every opted-in person their daily digest
+//  2. raise an action for each obligation entering its lead window; fee, interest, recharge and WHT checks
+//  3. queue the day's heavy steps (lib/dailysteps.ts - run by /api/cron/steps)
+//  4. send every opted-in person their daily digest
 export async function GET(req: Request) {
   if (!cronOk(req)) return NextResponse.json({ error: "unauthorised" }, { status: 401 });
   const db = sbAdmin();
   const { data: log } = await db.from("sync_log").insert({ job: "daily" }).select("id").single();
-  const stats = { events: 0, actions_raised: 0, digests: 0, routines: 0, fee_problems: 0, recharges_aged: 0 };
+  const stats = { events: 0, actions_raised: 0, digests: 0, fee_problems: 0, recharges_aged: 0 };
+  // a sub-check that fails is caught (the rest still runs) but still counts: the run is recorded as failed, so Health
+  // and the 7am update show it
+  const errors: string[] = [];
+  const fail = (what: string, e: unknown) => { const m = e instanceof Error ? e.message : String(e); console.error(`[daily] ${what}`, m); errors.push(`${what}: ${m}`.slice(0, 300)); };
   try {
     const { data: n } = await db.rpc("generate_events", { p_months: 15 });
     stats.events = Number(n ?? 0);
@@ -78,152 +63,29 @@ export async function GET(req: Request) {
       stats.fee_problems = fc.problems;
       await computeInterest(db);   // days late + interest on unpaid fee and royalty invoices
     } catch (e) {
-      console.error("[daily] fee check failed", e instanceof Error ? e.message : e);
+      fail("fee check", e);
     }
     // 2c. recharges: costs paid on a market's behalf vs recharged
     try {
       const rc = await runRecharges(db);
       stats.recharges_aged = rc.aged;
     } catch (e) {
-      console.error("[daily] recharges check failed", e instanceof Error ? e.message : e);
-    }
-    // 2e. firms register: fees from Xero, email frequency
-    try {
-      await refreshFirms(db);
-      (stats as Record<string, number>).contact_merges_proposed = await findDuplicates(db);
-      (stats as Record<string, number>).xero_names_suggested = (await suggestXeroNames(db).catch((e) => { console.error("[daily] xero names", e); return { proposed: 0 }; })).proposed;
-      (stats as Record<string, number>).firms_suggested = (await suggestFirms(db).catch((e) => { console.error("[daily] suggest firms", e); return { proposed: 0 }; })).proposed;
-      await findPartnerContacts(db);   // partner invoice/finance contacts -> suggested contacts
-      await inventorySources(db).catch((e) => console.error("[daily] source inventory", e instanceof Error ? e.message : e));   // SharePoint: new and changed files queue for review
-    } catch (e) {
-      console.error("[daily] firms refresh failed", e instanceof Error ? e.message : e);
+      fail("recharges check", e);
     }
     // 2d. withholding tax certificates and claims
     try {
       await runWht(db);
     } catch (e) {
-      console.error("[daily] WHT check failed", e instanceof Error ? e.message : e);
+      fail("WHT check", e);
     }
 
-    // 2c. P&L packs: on the 10th, build last month's pack (with commentary) for
-    //     every market that has a P&L source. Weekly briefing every Monday.
-    //     (The cron fires 20:30 UTC = 07:30 Melbourne the next day.)
-    const mel = new Date(Date.now() + 11 * 3600_000);
-    if (mel.getUTCDate() === 10) {
-      const last = new Date(Date.UTC(mel.getUTCFullYear(), mel.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
-      const { data: srcMarkets } = await db.from("markets").select("id").not("sales_source", "is", null);
-      for (const sm of srcMarkets ?? []) {
-        try { await buildPack(db, sm.id, last, null, true); } catch (e) { console.error("[daily] pnl pack", e instanceof Error ? e.message : e); }
-      }
-    }
-    // monthly reviews on the 12th (after the P&L packs on the 10th): each market, then the group
-    if (mel.getUTCDate() === 12) {
-      const last = new Date(Date.UTC(mel.getUTCFullYear(), mel.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
-      for (const rm of await reviewableMarkets(db)) {
-        try { await buildMarketReview(db, rm.id, last, null); } catch (e) { console.error("[daily] review", rm.code, e instanceof Error ? e.message : e); }
-      }
-      try { await buildGroupReview(db, last, null); } catch (e) { console.error("[daily] group review", e instanceof Error ? e.message : e); }
-    }
-    if (mel.getUTCDay() === 1) {
-      try { await generateBriefing(db, mondayOf(mel)); } catch (e) { console.error("[daily] briefing", e instanceof Error ? e.message : e); }
-    }
-
-    // 3. routines that are due (max 6 a day; each posts its result as an update)
-    const todayStr = iso(today);
-    const { data: dueRoutines } = await db.from("routines").select("*").eq("is_active", true).lte("next_run_on", todayStr).limit(6);
-    for (const r of dueRoutines ?? []) {
-      const { data: run } = await db.from("agent_runs")
-        .insert({ action_id: r.action_id, mode: "routine", question: r.instruction, created_by: r.created_by }).select("id").single();
-      if (!run) continue;
-      await runAgent(db, run.id);
-      const { data: done } = await db.from("agent_runs").select("output,status").eq("id", run.id).single();
-      if (done?.status === "done" && done.output)
-        await db.from("comments").insert({ action_id: r.action_id, author_text: `Routine: ${r.name}`, body: done.output });
-      const next = new Date(today);
-      if (r.cadence === "daily") next.setDate(next.getDate() + 1);
-      else if (r.cadence === "weekly") next.setDate(next.getDate() + 7);
-      else if (r.cadence === "monthly") next.setMonth(next.getMonth() + 1);
-      else next.setMonth(next.getMonth() + 3);
-      await db.from("routines").update({ last_run_at: new Date().toISOString(), next_run_on: iso(next) }).eq("id", r.id);
-      stats.routines++;
-    }
-
-    // 3b. self-updating playbooks: completed actions with real work behind them
-    //     (updates or agent runs) are written up into the knowledge base (max 4/day)
-    const since2 = new Date(today.getTime() - 3 * 86400_000).toISOString();
-    const { data: closed } = await db.from("actions").select("id,created_by,assignee_id")
-      .eq("status", "done").is("learned_at", null).gte("completed_at", since2).limit(20);
-    let lessons = 0;
-    for (const a of closed ?? []) {
-      if (lessons >= 4) break;
-      const [{ count: nComments }, { count: nRuns }] = await Promise.all([
-        db.from("comments").select("id", { count: "exact", head: true }).eq("action_id", a.id),
-        db.from("agent_runs").select("id", { count: "exact", head: true }).eq("action_id", a.id).eq("status", "done"),
-      ]);
-      await db.from("actions").update({ learned_at: new Date().toISOString() }).eq("id", a.id);
-      if (!nComments && !nRuns) continue;
-      const { data: run } = await db.from("agent_runs").insert({ action_id: a.id, mode: "lesson", created_by: a.assignee_id ?? a.created_by }).select("id").single();
-      if (run) { await runAgent(db, run.id); lessons++; }
-    }
-    (stats as Record<string, number>).lessons = lessons;
-
-    // 3c. playbooks past their review date are re-checked against current sources
-    //     (one a day; the agents cron does the work)
-    (stats as Record<string, number>).rechecks = await queueRefreshes(db, { max: 1 });
-
-    // 3d. daily improvement: refresh plans where something changed, and "Do it" on tasks due soon
-    //     (runs as Peter, the Hub admin; drafts only, nothing is sent)
-    // learn from yesterday's corrections first, so today's refreshed plans already follow the new rules
+    // 3. the heavy work (SharePoint, firms, learning, tidy-ups, folds, recommendations, chases, routines, playbooks,
+    //    plan refreshes, and the monthly packs / reviews and weekly briefing) is queued as steps that /api/cron/steps
+    //    runs one at a time - together they take longer than one request's 800-second limit
     try {
-      const lr = await runLearning(db);
-      (stats as Record<string, number>).rules_learned = lr.new_rules;
+      (stats as Record<string, number>).steps_queued = await planDay(db);
     } catch (e) {
-      console.error("[daily] learning", e instanceof Error ? e.message : e);
-    }
-    // task tidy-ups (duplicates, wrong market, missing stream/date, owner outside the team split) -> Decisions
-    try {
-      (stats as Record<string, number>).tidy_ups = (await findTidyUps(db)).proposed;
-      // then workload: overloaded people's tasks moved / re-dated, placeholder owners replaced (proposals only)
-      (stats as Record<string, number>).workload_moves = (await proposeRebalance(db)).proposed;
-      (stats as Record<string, number>).owners_proposed = (await proposeOwners(db)).proposed;
-    } catch (e) {
-      console.error("[daily] tidy-ups", e instanceof Error ? e.message : e);
-    }
-    // the same work raised in several emails: fold repeat proposals into one, and into tasks that already cover them
-    try {
-      const pm = await mergeProposals(db);
-      (stats as Record<string, number>).proposals_folded = pm.into_proposal + pm.into_task;
-      // then flag the ones later email shows were already dealt with (flags only - a person clears them)
-      (stats as Record<string, number>).proposals_resolved_flag = (await triageProposals(db, { limit: 60 })).resolved;
-    } catch (e) {
-      console.error("[daily] proposal merge", e instanceof Error ? e.message : e);
-    }
-    // document findings: fold repeats (versions / copies of the same document) and ones the Hub already covers
-    try {
-      const df = await foldFindings(db);
-      (stats as Record<string, number>).doc_findings_folded = df.into_finding + df.into_hub;
-      // then a recommendation on each new finding and suggested contact (shown in Decisions; nothing applied)
-      (stats as Record<string, number>).recommendations = (await recommendFindings(db, { limit: 200 })).checked + (await recommendContacts(db)).checked
-        + (await recommendChecks(db)).checked;
-    } catch (e) {
-      console.error("[daily] doc fold", e instanceof Error ? e.message : e);
-    }
-    // chase drafts for advisers / partners that have gone quiet (drafts only - never sent)
-    try {
-      (stats as Record<string, number>).drafts_expired = await expireDrafts(db);
-      const ch = await chaseWaits(db);
-      (stats as Record<string, number>).chase_drafts = ch.drafts;
-      (stats as Record<string, number>).waits_escalated = ch.escalated;
-    } catch (e) {
-      console.error("[daily] chases", e instanceof Error ? e.message : e);
-    }
-    try {
-      const { data: admin } = await db.from("profiles").select("id").eq("role", "admin").eq("is_active", true).order("created_at").limit(1).maybeSingle();
-      const di = await runDailyImprovement(db, admin?.id ?? null);
-      (stats as Record<string, number>).plans_refreshed = di.refreshed;
-      (stats as Record<string, number>).tasks_progressed = di.progressed;
-    } catch (e) {
-      console.error("[daily] improvement", e instanceof Error ? e.message : e);
+      fail("queueing the morning steps", e);
     }
 
     // 4. digests (only to people who have signed in at least once)
@@ -290,12 +152,13 @@ export async function GET(req: Request) {
         await sendMail(p.email, `International Hub: ${late.length} overdue, ${week.length} due this week`, html);
         stats.digests++;
       } catch (e) {
-        console.error("digest", p.email, e);
+        fail("digest", e);
       }
     }
-    await db.from("sync_log").update({ finished_at: new Date().toISOString(), ok: true, stats }).eq("id", log!.id);
-    await heartbeat(db, "daily", { ok: true, stats });
-    return NextResponse.json({ ok: true, stats });
+    const ok = errors.length === 0;
+    await db.from("sync_log").update({ finished_at: new Date().toISOString(), ok, stats, ...(ok ? {} : { error: errors.join(" | ").slice(0, 2000) }) }).eq("id", log!.id);
+    await heartbeat(db, "daily", { ok, error: ok ? null : errors.join(" | "), stats });
+    return NextResponse.json({ ok, stats, errors });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     await db.from("sync_log").update({ finished_at: new Date().toISOString(), ok: false, error: msg, stats }).eq("id", log!.id);

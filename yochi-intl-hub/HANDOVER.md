@@ -31,10 +31,14 @@ the 7am update to Peter, task notifications, the opt-in daily digest, private Ou
 | `/api/cron/agents` | every 5 min | queued agent runs, playbooks, compliance checks, 3 SharePoint reviews; every 30 min done detection; from 5am Melbourne delivery-risk ratings (24/tick); hourly Trends snapshot |
 | `/api/cron/notify` | every 10 min | task notifications (assigned, comments, newly at risk) |
 | `/api/cron/asana` | every 30 min | two-way Asana sync; new Hub tasks routed by `pickProject` |
+| `/api/cron/steps` | every 5 min | runs the morning steps the daily job queued (`lib/dailysteps.ts`), in order, one runner at a time; idle most of the day |
 | `/api/cron/exec?tz=aedt|aest` | 20:00 + 21:00 | 7am Melbourne exec update (gated on the Melbourne hour, deduped) |
-| `/api/cron/daily` | 20:30 | the morning job: learning, firms/contacts, deadlines, fee + recharge checks, interest, plan refreshes and "Do it", tidy-ups, workload + owners, proposal fold + stale check, document fold + recommendations, chase drafts, digests |
+| `/api/cron/daily` | 20:30 | the morning job: deadlines and the tasks they raise, fee + interest + recharge + WHT checks, the digests; then queues the day's **morning steps** (`intl.daily_steps`): SharePoint inventory, firms/contacts/Xero names, learning, tidy-ups + workload + owners, proposal fold + stale check, document fold, recommendations, chases, routines, playbooks, plan refreshes and "Do it"; P&L packs (10th), monthly reviews (12th, one step per market), weekly briefing (Mondays) |
 
-The daily job runs at 7:30am in daylight saving and **6:30am in winter** (fixed UTC time). Every job writes a heartbeat
+The daily job runs at 7:30am in daylight saving and **6:30am in winter** (fixed UTC time). Its heavy work is split into steps because
+one request has an **800-second limit** and the AI steps together take longer: a step cut off by the limit is retried once, then
+marked failed; yesterday's unfinished steps are skipped (today's run redoes the work on fresher data). Health lists every step and
+has **Run again** for a failed or skipped one. The step list and order live in `lib/stepsplan.ts` (pure, tested). Every job writes a heartbeat
 (`intl.job_heartbeats`); **Health** (`/health`) shows late or failing jobs, stuck queues and a silent email feed, and the 7am update lists any problem.
 A Claude skill (`.claude/skills/intl-hub-daily`, scheduled weekday mornings on Peter's PC) is the operator on top:
 health check, missed-email catch-up, risk sanity check and plan guidance notes.
@@ -45,6 +49,7 @@ health check, missed-email catch-up, risk sanity check and plan guidance notes.
 | Email | `emailscan.ts`, `emailrun.ts`, `proposalmerge.ts` (fold repeats), `proposaltriage.ts` (stale check, bulk decide) |
 | Documents | `sourcesync.ts` (inventory, review, Word/PowerPoint text fallback), `docfold.ts`, `recommend.ts` |
 | Compliance and money | `obligationverify.ts`, `feecheck.ts`, `feeverify.ts`, `feeschedule.ts`, `lateinterest.ts`, `wht*.ts`, `recharges.ts`, `pnl.ts` |
+| Scheduling | `stepsplan.ts` (which steps, in what order, how a day is judged), `dailysteps.ts` (runs them), `health.ts`, `pages.ts` (`selectAll` / `selectIn` past the 1,000-row cap) |
 | Tasks | `agent.ts` (agent loop + tools), `agentqueue.ts`, `donedetect.ts`, `waits.ts`, `hygiene.ts`, `workload.ts`, `riskradar.ts`, `dailyimprove.ts` |
 | Decisions | `decisions.ts` (the queue), `decisioncount.ts`, `decisions-rec.ts`, `recoutcome.ts` |
 | Learning | `learning.ts` (rules from corrections; ignores decisions "by Claude for ...") , `knowledgegen.ts` (playbooks) |
@@ -63,7 +68,7 @@ health check, missed-email catch-up, risk sanity check and plan guidance notes.
 - `intl.audit_log` records changes; decisions record who and when.
 
 ## Changing and deploying
-- Migrations: `supabase/migrations/NNN_*.sql` (055 so far); apply with
+- Migrations: `supabase/migrations/NNN_*.sql` (056 so far); apply with
   `npx supabase db push --remote -p "<SUPABASE_DB_PASSWORD from .env.local>" --yes`. **Grant new tables to service_role** or inserts silently return null.
 - Tests: `npm test` (pure logic in `tests/logic.test.ts`). Types: `npx tsc --noEmit`.
 - Deploy: `npx --yes vercel@latest deploy --prod --yes --scope peterjmidds-projects`, check with `vercel ls`.
@@ -74,7 +79,8 @@ health check, missed-email catch-up, risk sanity check and plan guidance notes.
 
 ## Traps (learned the hard way)
 - supabase-js `.in(col, ids)` with thousands of ids overflows the URL and **returns nothing** - chunk to ~150.
-- A plain `select` stops at **1,000 rows** - page with `.range()` when a table can be larger (email_items is).
+- A plain `select` stops at **1,000 rows**, and `.limit(5000)` does not lift it - use `selectAll` (lib/pages.ts) when a table can be larger
+  (email_items, source_files and audit_log already are; notify_outbox grows ~200 a day).
 - `.neq(col, x)` drops rows where the column is NULL - filter in code.
 - Next.js 14 caches fetches on Vercel: every API route sets `fetchCache = "force-no-store"`; Graph calls use `cache: "no-store"`.
 - A `page.tsx` may only export its default component.

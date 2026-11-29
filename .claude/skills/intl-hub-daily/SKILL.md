@@ -9,7 +9,7 @@ The Hub (https://yochi-intl-hub.vercel.app, code in `yochi-intl-hub/`, Supabase 
 - every 5 min: email feed (Power Automate drop folder), agent runs, done detection, SharePoint document reviews, delivery-risk ratings (from 5am), the Trends snapshot (hourly)
 - every 30 min: Asana two-way sync (new Hub tasks are routed to the matching Asana project)
 - 07:00: the exec update email to Peter (includes Health problems and week-on-week)
-- 07:30: the morning job - learning loop, plan refreshes and "Do it" (drafts only), task tidy-ups, workload moves and owners, proposal folding and stale checks, document folding and recommendations, contact/firm/Xero-supplier suggestions, chase drafts, fee and recharge checks.
+- 07:30: the morning job - deadlines, fee/interest/recharge/WHT checks and the digests - then it queues the day's **morning steps** (SharePoint inventory, firms/contacts/Xero-supplier suggestions, learning loop, task tidy-ups + workload + owners, proposal folding + stale checks, document folding, recommendations, chase drafts, routines, playbooks, plan refreshes and "Do it"; P&L packs on the 10th, monthly reviews on the 12th, the weekly briefing on Mondays). A runner works through them in order every 5 minutes; they normally finish within the hour.
 Everything that changes data waits in **Decisions** for a person. This skill is the operator on top: it watches health, fills the gap the cloud cannot (reading Outlook), and teaches the agent with guidance notes.
 
 ## Hard rules
@@ -24,6 +24,7 @@ Everything that changes data waits in **Decisions** for a person. This skill is 
    `py scripts/run-live.py scripts/daily-check.ts`
    Read the sections in this order:
    - **HEALTH** first. Any PROBLEM (a job late or failing twice, a queue stuck, the email feed silent for 2 days) leads the summary. "No run recorded yet" just after a deploy is normal.
+   - MORNING STEPS: each step's status, seconds and result. A failed step is also a HEALTH problem; it can be re-run from the Health page ("Run again") - say which in the summary, don't re-run it yourself. Steps still waiting before ~8:30am are normal.
    - JOBS / AGENT RUNS / PLANS REFRESHED (each flagged NO DELEGATION / NO DATES / no change note) / DOCUMENTS READ / EMAIL FEED.
    - DECISIONS WAITING (by group) and the CRITICAL list.
    - DELIVERY RISK: late / at risk counts, tasks NEWLY flagged with why + next step, and at-risk tasks with no owner.
@@ -64,6 +65,7 @@ Everything that changes data waits in **Decisions** for a person. This skill is 
 ## If something is broken
 - `run-live.py` fails on secrets: the Azure CLI or Supabase CLI login has expired on this PC - say so in the summary; do not try to work around it.
 - Health shows the email feed silent, or the "Email feed" job late: say "Power Automate flows 'Intl Hub email drop' (peterm@ and finance@) may be off - check make.powerautomate.com" in the summary.
+- A morning step failed ("Cut off by the time limit twice" = it took over ~13 minutes): name the step and its error; Peter can press "Run again" on the Health page.
 - A scheduled job late or failing: name it and paste its last error from HEALTH; check the Vercel project's cron list if every job is late (deploy or cron outage).
 - Repeated document read failures: list the files; large scans (>25 MB) cannot be read.
 - Asana tasks waiting to push for hours: the Asana token may have expired (ASANA_PAT in the yochi-taskhub-fn app settings).
