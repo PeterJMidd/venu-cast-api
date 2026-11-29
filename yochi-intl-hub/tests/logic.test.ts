@@ -150,3 +150,26 @@ test("longer names win over shorter overlapping ones; bad ids are ignored", () =
   const h = commentHtml("P", "@Ann Lee and @Ann", [{ gid: "1", name: "Ann" }, { gid: "2", name: "Ann Lee" }, { gid: "x<y", name: "Bad" }]);
   assert.equal(h, '<body><strong>[Hub] P:</strong> <a data-asana-gid="2"/> and <a data-asana-gid="1"/></body>');
 });
+
+// ---- learning loop: which house rules reach which prompt ----
+import { fitRules, decidedAt } from "../lib/learning";
+const R = [
+  { id: "all", market_id: null, stream: null },
+  { id: "sg", market_id: "SG", stream: null },
+  { id: "tax", market_id: null, stream: "tax" },
+  { id: "sgtax", market_id: "SG", stream: "tax" },
+];
+test("global rules reach every task; market and stream rules only their own", () => {
+  assert.deepEqual(fitRules(R, { marketId: "UK", stream: "statutory" }).map((r) => r.id), ["all"]);
+  assert.deepEqual(fitRules(R, { marketId: "SG", stream: "tax" }).map((r) => r.id), ["all", "sg", "tax", "sgtax"]);
+  assert.deepEqual(fitRules(R, { marketId: "SG", stream: "agreements" }).map((r) => r.id), ["all", "sg"]);
+});
+test("email triage sees every market's rules (tagged), document reviews of one market do not", () => {
+  assert.equal(fitRules(R, { allMarkets: true }).length, 4);
+  assert.deepEqual(fitRules(R, { marketId: null }).map((r) => r.id), ["all", "tax"]);
+});
+test("decision timestamps are read from the decision text", () => {
+  assert.equal(decidedAt("accept (issue raised) by Peter Middleton at 2026-11-29T01:02:03.456Z"), "2026-11-29T01:02:03.456Z");
+  assert.equal(decidedAt("keep"), null);
+  assert.equal(decidedAt(null), null);
+});

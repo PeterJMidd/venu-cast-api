@@ -33,6 +33,7 @@ This skill is the operator on top: it fills the gaps the cloud cannot (reading O
    The Hub picks it up within 5 minutes with the normal rules. Skip automated/no-reply senders.
 
 3. **Review refreshed plans and teach the agent (max 5 tasks).**
+   The Hub's own learning loop already turned yesterday's corrections into house rules (Learning page, `intl.learned_rules`); check the latest `learning_runs` row and do not write a guidance note that only repeats an active rule.
    Pick the plans from step 1 flagged NO DELEGATION, NO DATES or with no change note, soonest due first. For each:
    `ACTION=<id> py scripts/run-live.py scripts/show-plan.ts`
    Judge it like an experienced finance manager: is the next step concrete, is there an owner and a date, does it use what we already know (guidance, updates, the CRITICAL list, the Decisions), is anything wrong or missing (deadline rules, who the adviser is, amounts)?

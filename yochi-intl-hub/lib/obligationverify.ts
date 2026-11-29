@@ -9,6 +9,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
+import { rulesFor } from "./learning";
 import type { sbAdmin } from "./supabase/server";
 import { agentLoop } from "./agent";
 
@@ -152,7 +153,8 @@ export async function verifyObligations(db: Db, runId: string, opts: { reuseNote
     const steps: { tool: string; input: unknown }[] = [];
     const sources: { kind: string; title: string; url?: string }[] = [];
     const list = obs.map((o) => `- [${o.id}] ${o.title} | ${o.frequency}, next in the Hub ${nextOf(o.id) ?? "none"} (anchor ${o.first_due}) | entity: ${o.entity ?? "?"} | authority: ${o.authority ?? "internal"}${o.description ? ` | ${o.description.slice(0, 200)}` : ""}`).join("\n");
-    const notes = opts.reuseNotes && (run.research || run.notes) ? String(run.research || run.notes) : await agentLoop(`Verify the compliance calendar for ${m ? `${m.name} (${m.code}); partner ${m.partner_name ?? "?"}; structure ${m.structure ?? "?"}; entities ${m.entities ?? "?"}; SharePoint folder 1.International Confidential/${m.sharepoint_folder ?? ""}` : "Yo-Chi group (Australian entities: Yochi IP Pty Ltd and the group's international obligations)"}. Today is ${today}.
+    const houseRules = await rulesFor(db, ["compliance", "general"], { marketId: run.market_id });
+    const notes = opts.reuseNotes && (run.research || run.notes) ? String(run.research || run.notes) : await agentLoop(`${houseRules}Verify the compliance calendar for ${m ? `${m.name} (${m.code}); partner ${m.partner_name ?? "?"}; structure ${m.structure ?? "?"}; entities ${m.entities ?? "?"}; SharePoint folder 1.International Confidential/${m.sharepoint_folder ?? ""}` : "Yo-Chi group (Australian entities: Yochi IP Pty Ltd and the group's international obligations)"}. Today is ${today}.
 The Hub's obligations (dates were taken from a plan and have never been checked):
 ${list}
 ${fees?.length ? `Fee terms on file (contract dates come from the executed agreement): ${JSON.stringify(fees)}` : ""}

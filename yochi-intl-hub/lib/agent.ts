@@ -7,6 +7,7 @@
 //   routine  - a scheduled re-run of a saved instruction
 // Evidence: Hub data (scoped to what the person running it can see), the
 // Yo-Chi data lake (yochi-lake MCP), SharePoint search (Graph) and the web.
+import { rulesFor } from "./learning";
 import Anthropic from "@anthropic-ai/sdk";
 import type { sbAdmin } from "./supabase/server";
 import { graphToken } from "./mail";
@@ -329,6 +330,7 @@ async function buildContext(db: Db, actionId: string, userId: string | null) {
     }
   }
   const owner = people?.find((p) => p.id === action.assignee_id);
+  const houseRules = await rulesFor(db, ["plans", "drafts", "general"], { marketId: action.market_id, stream: action.stream });
   const j = (x: unknown) => JSON.stringify(x ?? []);
   const text = `TODAY: ${new Date().toISOString().slice(0, 10)}
 
@@ -343,6 +345,7 @@ ACTION
 TEAM GUIDANCE ON THIS TASK (follow it; it overrides your own judgement where they conflict):
 ${(guidance ?? []).map((g) => `- [${g.created_at.slice(0, 10)} ${people?.find((p) => p.id === g.created_by)?.full_name ?? ""}] ${g.body}`).join("\n") || "(none yet)"}
 
+${houseRules}
 GUIDANCE THE TEAM GAVE ON SIMILAR TASKS (same market and stream - reuse what applies):
 ${similar.map((g) => `- (${g.title}) ${g.body.slice(0, 600)}`).join("\n") || "(none)"}
 

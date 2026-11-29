@@ -66,7 +66,7 @@ export function GuidanceNotes({ actionId, canEdit, onRedo, busy }: { actionId: s
         <Saved state={auto.state} />
       </div>
       {others.length > 0 && <ul className="mb-2 space-y-1 text-xs">{others.map((n) => (
-        <li key={n.id} className="rounded bg-white px-2 py-1"><span className="text-gray-400">{when(n.updated_at)} · {people.find((p) => p.id === n.created_by)?.full_name ?? ""}</span><div className="whitespace-pre-wrap">{n.body}</div></li>
+        <li key={n.id} className="rounded bg-white px-2 py-1"><span className="text-gray-400">{when(n.updated_at)} · {(n as Note & { source?: string }).source === "learned" ? "learned by the Hub from how this plan was corrected" : people.find((p) => p.id === n.created_by)?.full_name ?? ""}</span><div className="whitespace-pre-wrap">{n.body}</div></li>
       ))}</ul>}
       {canEdit && <>
         <textarea value={text} onChange={(e) => setText(e.target.value)} onBlur={auto.flush} rows={3}
