@@ -141,4 +141,26 @@ export function summariseSpend(rows: UsageRow[]) {
   const jobs = [...by.values()].sort((a, b) => b.cost - a.cost).map((g) => ({ ...g, models: [...g.models] }));
   return { total, calls: rows.length, failed, limitAt, jobs };
 }
+// the Melbourne calendar date of a timestamp (the cap and the AI spend page count by Melbourne day)
+export const melbDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Australia/Melbourne" });
+export function spendByDay(rows: Pick<UsageRow, "at" | "cost_usd">[]) {
+  const m = new Map<string, { day: string; cost: number; calls: number }>();
+  for (const r of rows) {
+    const d = melbDay(r.at);
+    const g = m.get(d) ?? { day: d, cost: 0, calls: 0 };
+    g.cost += Number(r.cost_usd) || 0; g.calls++;
+    m.set(d, g);
+  }
+  return [...m.values()].sort((a, b) => a.day.localeCompare(b.day));
+}
+// what each metered job is, in the Hub's words (AI spend page, 7am update)
+export const JOB_LABEL: Record<string, string> = {
+  agent: "Task agent (Do it, plans, research)", emailscan: "Email triage", sourcesync: "Document reviews", sourcecheck: "Document first pass",
+  riskradar: "Delivery-risk ratings", donedetect: "Done detection", recommend: "Recommendations", hygiene: "Task tidy-ups", workload: "Workload balancing",
+  proposalmerge: "Folding repeat proposals", proposaltriage: "Stale-proposal check", docfold: "Folding document findings", waits: "Chase drafts",
+  learning: "Learning loop", briefing: "Monday briefing", execupdate: "7am update", obligationverify: "Compliance-date checks", feeverify: "Fee checks",
+  filingfind: "Finding filed copies", whtfind: "Finding WHT certificates", lateinterest: "Late-payment interest", firmsuggest: "Firm suggestions",
+  xeromatch: "Xero name matching", pnl: "P&L packs", review: "Monthly reviews",
+};
+export const jobLabel = (job: string) => JOB_LABEL[job] ?? job;
 export const usd = (n: number) => `US$${n < 10 ? n.toFixed(2) : Math.round(n).toLocaleString("en-AU")}`;

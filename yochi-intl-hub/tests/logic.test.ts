@@ -550,3 +550,16 @@ test("the AI meter reads tokens from plain and streamed responses and prices the
   assert.equal(costOf("claude-opus-5-5", { input: 1e6, output: 1e6, cache_read: 0, cache_write: 0 }), 24);
   assert.equal(costOf("claude-haiku-5-5", { input: 1e6, output: 1e6, cache_read: 0, cache_write: 0 }), 0.6);
 });
+
+test("AI spend counts by Melbourne day, not UTC", async () => {
+  const { spendByDay, melbDay, jobLabel } = await import("../lib/ai");
+  // 1 Dec 2026 06:30 Melbourne (AEDT, UTC+11) is 30 Nov 19:30 UTC
+  assert.equal(melbDay("2026-11-30T19:30:00Z"), "2026-12-01");
+  assert.equal(melbDay("2026-11-30T12:00:00Z"), "2026-11-30");
+  const days = spendByDay([
+    { at: "2026-11-30T12:00:00Z", cost_usd: 1.5 }, { at: "2026-11-30T19:30:00Z", cost_usd: "2.25" }, { at: "2026-12-01T05:00:00Z", cost_usd: 0.25 },
+  ]);
+  assert.deepEqual(days, [{ day: "2026-11-30", cost: 1.5, calls: 1 }, { day: "2026-12-01", cost: 2.5, calls: 2 }]);
+  assert.equal(jobLabel("sourcecheck"), "Document first pass");
+  assert.equal(jobLabel("something-new"), "something-new");
+});
