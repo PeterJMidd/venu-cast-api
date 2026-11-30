@@ -2,7 +2,7 @@
 // built every Monday from what changed in the Hub that week. Stored in the
 // Hub (intl.briefings); never emailed.
 import Anthropic from "@anthropic-ai/sdk";
-import { claude, modelFor } from "./ai";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { summariseDecisions } from "./decisioncount";
 import type { sbAdmin } from "./supabase/server";
 
@@ -61,8 +61,7 @@ export async function generateBriefing(db: Db, weekStart = mondayOf()) {
   const res = await client.beta.messages.create({
     model: modelFor("briefing"),
     max_tokens: 8000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
+    ...fallbackFor(modelFor("briefing")),
     output_config: { effort: "medium" },
     system: "You write the weekly international update for Yo-Chi's chair and CFO. One page, plain English, numbers and names, no filler, no speculation beyond the data. Australian English.",
     messages: [{

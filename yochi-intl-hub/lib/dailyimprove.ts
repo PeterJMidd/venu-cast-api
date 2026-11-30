@@ -5,7 +5,7 @@
 //     builds on the last one and the team's guidance (max 20 a day, soonest due first)
 //  2. progress: tasks due within 14 days whose plan has been stable for 2+ days and that
 //     had no "Do it" in the last week -> "Do it" (drafts, research, filing; never sends)
-//     (max 10 a day)
+//     (max 10 a day - OFF since 1-Dec-26: the cap is 0, see selectDaily)
 // Learning compounds through what the agent already reads on every run: the team's guidance
 // on this task and similar ones, lessons written up from finished tasks, and the playbooks.
 import type { sbAdmin } from "./supabase/server";
@@ -24,7 +24,9 @@ const latest = (rows: { action_id: string; at: string }[] | null) => {
   return m;
 };
 
-export async function selectDaily(db: Db, now = Date.now(), caps = { refresh: 20, progress: 10 }) {
+// progress: 0 since 1-Dec-26 (Peter) - the automatic morning "Do it" runs are off: in their first days one finished and
+// none of its email drafts was used. The "Do it" button on each task is unchanged; raise this cap to bring them back.
+export async function selectDaily(db: Db, now = Date.now(), caps = { refresh: 20, progress: 0 }) {
   const { data: acts } = await selectAll((a, b) => db.from("actions").select("id,due_date,status,assignee_id").in("status", ["open", "in_progress", "waiting"]).order("id").range(a, b)).then((data) => ({ data }));
   const ids = (acts ?? []).map((a) => a.id);
   if (!ids.length) return { refresh: [] as string[], progress: [] as string[] };

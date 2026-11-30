@@ -14,7 +14,7 @@ export const DAILY: { seq: number; step: string; label: string }[] = [
   { seq: 80, step: "chases", label: "Chase drafts and expired drafts" },
   { seq: 90, step: "routines", label: "Routines that are due" },
   { seq: 100, step: "lessons", label: "Playbooks from finished tasks" },
-  { seq: 110, step: "improvement", label: "Plan refreshes and \"Do it\" on tasks due soon" },
+  { seq: 110, step: "improvement", label: "Plan refreshes" },
 ];
 
 // the steps for one Melbourne day (pure - tested): the daily list, plus P&L packs on the 10th, monthly reviews on the

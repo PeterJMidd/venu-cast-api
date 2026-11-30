@@ -8,20 +8,26 @@ import Anthropic from "@anthropic-ai/sdk";
 const waitUntil = (p: Promise<unknown>) =>
   (globalThis as Record<symbol, { get?: () => { waitUntil?: (p: Promise<unknown>) => void } } | undefined>)[Symbol.for("@vercel/request-context")]?.get?.()?.waitUntil?.(p);
 
-// Which model each job uses: one place to move a job to a cheaper model. Anything not listed uses Opus.
-// (1-Dec-26, to cut API spend) Haiku reads and extracts; Sonnet does the routine judgement; Opus is kept for task plans
-// and the research agent, the Monday briefing, the 7am update, legal-deadline research and the signed agreements tracker.
+// Which model each job uses: one place to move a job to a different model. Anything not listed uses Sonnet.
+// (1-Dec-26, to cut API spend - Peter: "the scanning and retrieving should be low level ... why use Opus") No job uses
+// Opus. Haiku scans, retrieves, matches and extracts; Sonnet writes and judges (plans, "Do it", the 7am update, the
+// Monday briefing, compliance dates, playbooks, the agreements tracker, risk, done detection, recommendations).
 const HAIKU = "claude-haiku-5-5", SONNET = "claude-sonnet-5-5";
 const MODELS: Record<string, string> = {
+  // Haiku: scanning and retrieval
+  emailscan: HAIKU,                        // email triage: is it international, which task, any new work
+  research: HAIKU,                         // the research agent's look-ups (agreements, filings, WHT certificates, late terms, compliance dates)
   sourcecheck: HAIKU,                      // first pass on a SharePoint document: is it international at all?
-  feeverify: HAIKU, filingfind: HAIKU, whtfind: HAIKU, lateinterest: HAIKU,   // turning the research agent's notes into rows
-  firmsuggest: HAIKU, xeromatch: HAIKU, proposaltriage: HAIKU,
-  agentbatch: SONNET,                      // "Run all" / "Draft plans for N tasks" batches (one task at a time stays on Opus)
-  sourcesync: SONNET,                      // full review of a relevant document (the agreements tracker stays on Opus)
-  emailscan: SONNET, riskradar: SONNET, donedetect: SONNET, recommend: SONNET, hygiene: SONNET, workload: SONNET,
-  proposalmerge: SONNET, docfold: SONNET, waits: SONNET, learning: SONNET, pnl: SONNET, review: SONNET,
+  feeverify: HAIKU, filingfind: HAIKU, whtfind: HAIKU, lateinterest: HAIKU,   // turning research notes into rows
+  firmsuggest: HAIKU, xeromatch: HAIKU, proposaltriage: HAIKU, proposalmerge: HAIKU, docfold: HAIKU,   // matching and de-duplicating
+  // Sonnet: writing and judgement
+  agent: SONNET, agentbatch: SONNET,       // task plans and "Do it" (one task or a batch), Ask the Hub, playbooks
+  sourcesync: SONNET, sourcetracker: SONNET,   // full review of a relevant document; the signed agreements tracker
+  briefing: SONNET, execupdate: SONNET, obligationverify: SONNET,
+  riskradar: SONNET, donedetect: SONNET, recommend: SONNET, hygiene: SONNET, workload: SONNET,
+  waits: SONNET, learning: SONNET, pnl: SONNET, review: SONNET,
 };
-export const modelFor = (job: string) => MODELS[job] ?? "claude-opus-5-5";
+export const modelFor = (job: string) => MODELS[job] ?? SONNET;
 // server-side fallback on a refusal: used with Opus only (Haiku has none)
 export const fallbackFor = (model: string): { betas?: ["server-side-fallback-2026-07-01"]; fallbacks?: "default" } =>
   model.startsWith("claude-opus") ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" } : {};
@@ -155,7 +161,7 @@ export function spendByDay(rows: Pick<UsageRow, "at" | "cost_usd">[]) {
 }
 // what each metered job is, in the Hub's words (AI spend page, 7am update)
 export const JOB_LABEL: Record<string, string> = {
-  agent: "Task agent (Do it, plans, research)", emailscan: "Email triage", sourcesync: "Document reviews", sourcecheck: "Document first pass",
+  agent: "Task agent (Do it, plans, Ask, playbooks)", agentbatch: "Task agent batches", research: "Research look-ups", sourcetracker: "Agreements tracker review", emailscan: "Email triage", sourcesync: "Document reviews", sourcecheck: "Document first pass",
   riskradar: "Delivery-risk ratings", donedetect: "Done detection", recommend: "Recommendations", hygiene: "Task tidy-ups", workload: "Workload balancing",
   proposalmerge: "Folding repeat proposals", proposaltriage: "Stale-proposal check", docfold: "Folding document findings", waits: "Chase drafts",
   learning: "Learning loop", briefing: "Monday briefing", execupdate: "7am update", obligationverify: "Compliance-date checks", feeverify: "Fee checks",

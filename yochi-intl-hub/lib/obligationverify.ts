@@ -7,7 +7,7 @@
 // 3. Each finding waits for a decision; accepting re-dates the calendar, keeping
 //    any raised task (moved, with a comment saying why).
 import Anthropic from "@anthropic-ai/sdk";
-import { claude, modelFor } from "./ai";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { recordOutcome } from "./recoutcome";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
@@ -115,7 +115,7 @@ export async function extractUrgent(db: Db, runId: string) {
   q = run.market_id ? q.eq("market_id", run.market_id) : q.is("market_id", null);
   const { data: open } = await q.limit(100);
   const res = await claude("obligationverify").beta.messages.parse({
-    model: modelFor("obligationverify"), max_tokens: 8000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+    model: modelFor("obligationverify"), max_tokens: 8000, ...fallbackFor(modelFor("obligationverify")),
     output_config: { effort: "low", format: betaZodOutputFormat(Urgent) },
     messages: [{ role: "user", content: `From this compliance research, list every URGENT problem that needs someone to act and is not simply a calendar date: money overdue to us or by us, tax not withheld or not paid, filings that may already be late, registrations missing, elections with a cut-off, conflicting records that change a deadline. One item per problem; merge duplicates. Skip routine future deadlines, and skip notes about the Hub's own records (wrong or missing Hub dates and obligations are handled separately). Facts only from the text.
 
@@ -168,7 +168,7 @@ For EACH obligation:
 4. Give: does it apply to us (yes / no / uncertain), frequency, the next due date on or after ${today}, the rule in words, the source link and quote, the entity facts used, and your confidence.
 Then list any obligation this market's entities clearly have that is NOT in the list (frequencies: once, weekly, monthly, quarterly, half_yearly, annual; say whether WE must do it or the PARTNER owes it to us) (e.g. US BOI/FinCEN, FBAR, state sales-tax or payroll filings, UK PAYE/confirmation, SG GST/CPF, Australian TP / CbC / foreign-income items), with the same details.
 Facts only; say "could not confirm" rather than guessing.`,
-      "ask", { run: null, action: null, visibleMarkets: run.market_id ? [run.market_id] : (allMarkets ?? []).map((x) => x.id), isAdmin: true, marketCode: m?.code ?? null, sources }, steps, db, { maxTokens: 32000 });
+      "ask", { run: null, action: null, visibleMarkets: run.market_id ? [run.market_id] : (allMarkets ?? []).map((x) => x.id), isAdmin: true, marketCode: m?.code ?? null, sources }, steps, db, { maxTokens: 32000, model: modelFor("research"), job: "research" });
     if (notes.length < 400) throw new Error("The research ran out of steps before reporting. Try again.");
     await db.from("obligation_verifications").update({ research: notes.slice(0, 200000) }).eq("id", runId);  // kept even if the extraction fails
 
@@ -176,8 +176,7 @@ Facts only; say "could not confirm" rather than guessing.`,
     const res = await client.beta.messages.parse({
       model: modelFor("obligationverify"),
       max_tokens: 16000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      ...fallbackFor(modelFor("obligationverify")),
       output_config: { effort: "low", format: betaZodOutputFormat(Extract) },
       messages: [{ role: "user", content: `Turn these research notes into structured checks: one per obligation id listed below (use the ids exactly; if the notes say nothing about one, applies "uncertain", confidence "low"), plus any missing obligations. Dates as YYYY-MM-DD. Use only what the notes state.
 
@@ -361,9 +360,9 @@ export async function fillDates(db: Db, runId: string) {
 For each: the official rule (web_search on the authority's own site, or the clause in our agreement via search_sharepoint / read_document), our entity's facts that set the date (year end, registration date, filing frequency), the frequency, and the next due date on or after today. For a one-off with no legal date, give the deadline you recommend and say why. Quote sources. Say "could not confirm" rather than guess.
 
 ${todo.map((f) => `- [${f.id}] ${f.title}${f.official.note ? ` (context: ${f.official.note.slice(0, 200)})` : ""}`).join("\n")}`,
-      "ask", { run: null, action: null, visibleMarkets: run.market_id ? [run.market_id] : (allMarkets ?? []).map((x) => x.id), isAdmin: true, marketCode: m?.code ?? null, sources }, steps, db, { maxTokens: 32000 });
+      "ask", { run: null, action: null, visibleMarkets: run.market_id ? [run.market_id] : (allMarkets ?? []).map((x) => x.id), isAdmin: true, marketCode: m?.code ?? null, sources }, steps, db, { maxTokens: 32000, model: modelFor("research"), job: "research" });
     const res = await claude("obligationverify").beta.messages.parse({
-      model: modelFor("obligationverify"), max_tokens: 8000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+      model: modelFor("obligationverify"), max_tokens: 8000, ...fallbackFor(modelFor("obligationverify")),
       output_config: { effort: "low", format: betaZodOutputFormat(Dates) },
       messages: [{ role: "user", content: `Turn these notes into one item per id below (use the ids exactly; frequency "unknown" and next_due "" where the notes could not confirm). Dates YYYY-MM-DD. Only what the notes state.\n\nIDS:\n${todo.map((f) => `${f.id} = ${f.title}`).join("\n")}\n\nNOTES:\n${notes}` }],
     });

@@ -39,7 +39,7 @@ For Singapore the payer files IRAS Form S45 and pays the tax by the 15th of the 
 Deductions without a certificate on file: ${JSON.stringify(list)}
 Search SharePoint (try: "S45", "withholding tax", "WHT certificate", "IRAS", the partner name, the month) and search_emails (same terms). Open a promising document with read_document only when the title does not make clear which month it covers.
 Report, per credit note, the best matching file or email with its link and why it matches (month, amount, partner). Say plainly when nothing was found. Do not guess a link.`,
-      "ask", { run: null, action: null, visibleMarkets: (markets ?? []).map((m) => m.id), isAdmin: true, marketCode: null, sources }, steps, db);
+      "ask", { run: null, action: null, visibleMarkets: (markets ?? []).map((m) => m.id), isAdmin: true, marketCode: null, sources }, steps, db, { model: modelFor("research"), job: "research" });
 
     const client = claude("whtfind");
     const res = await client.beta.messages.parse({

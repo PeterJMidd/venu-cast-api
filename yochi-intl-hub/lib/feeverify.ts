@@ -49,7 +49,7 @@ Relevant agreement types: IP licence, master franchise agreement (MFA), franchis
 Steps: search_sharepoint (try the market name with "licence", "master franchise", "signed", "executed"), prefer files in "1 Signed agreements" or marked executed/signed over drafts or redlines, then read_document on the best one(s) asking for every fee: royalty (rate and the sales basis), minimum royalties, initial / territory / development / design / franchise / marketing fees, recharges, currency, payment timing, withholding-tax gross-up.
 The Hub currently holds: ${JSON.stringify(hub ?? [])}
 Report in plain text: the document title and link, whether it is executed or only a draft, and each fee term with clause number and the exact wording.`,
-      "ask", { run: null, action: null, visibleMarkets: [run.market_id], isAdmin: true, marketCode: m?.code ?? null, sources }, steps, db);
+      "ask", { run: null, action: null, visibleMarkets: [run.market_id], isAdmin: true, marketCode: m?.code ?? null, sources }, steps, db, { model: modelFor("research"), job: "research" });
 
     const client = claude("feeverify");
     const res = await client.beta.messages.parse({
