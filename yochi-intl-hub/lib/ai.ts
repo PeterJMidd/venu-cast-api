@@ -16,6 +16,7 @@ const MODELS: Record<string, string> = {
   sourcecheck: HAIKU,                      // first pass on a SharePoint document: is it international at all?
   feeverify: HAIKU, filingfind: HAIKU, whtfind: HAIKU, lateinterest: HAIKU,   // turning the research agent's notes into rows
   firmsuggest: HAIKU, xeromatch: HAIKU, proposaltriage: HAIKU,
+  agentbatch: SONNET,                      // "Run all" / "Draft plans for N tasks" batches (one task at a time stays on Opus)
   sourcesync: SONNET,                      // full review of a relevant document (the agreements tracker stays on Opus)
   emailscan: SONNET, riskradar: SONNET, donedetect: SONNET, recommend: SONNET, hygiene: SONNET, workload: SONNET,
   proposalmerge: SONNET, docfold: SONNET, waits: SONNET, learning: SONNET, pnl: SONNET, review: SONNET,
@@ -86,28 +87,33 @@ async function record(job: string, res: Response, started: number) {
   }
 }
 
-// Master pause (intl.app_flags 'ai_paused' = 'on'): every AI call is refused before anything is sent. Read at most
-// once a minute per server instance; if the flag can't be read, calls go ahead.
-let pauseCache: { at: number; on: boolean } | null = null;
-export async function aiPaused() {
-  if (pauseCache && Date.now() - pauseCache.at < 60_000) return pauseCache.on;
+// The gate (intl.ai_gate()): AI calls stop when the master pause is on ('ai_paused') or once today's metered spend
+// (Melbourne day) reaches the daily cap ('ai_daily_cap_usd'). Read at most once a minute per server instance; if the
+// gate can't be read, calls go ahead.
+export type Gate = { paused: boolean; cap: number; spent_today: number };
+export const gateReason = (g: Gate | null) =>
+  !g ? null : g.paused ? "paused" : g.cap > 0 && g.spent_today >= g.cap ? `daily cap reached (US$${g.spent_today.toFixed(2)} of US$${g.cap})` : null;
+let gateCache: { at: number; reason: string | null } | null = null;
+export async function aiPaused(): Promise<string | null> {
+  if (gateCache && Date.now() - gateCache.at < 60_000) return gateCache.reason;
   const base = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  let on = false;
+  let reason: string | null = null;
   try {
-    const r = await fetch(`${base}/rest/v1/app_flags?key=eq.ai_paused&select=value`, { cache: "no-store", headers: { apikey: key!, Authorization: `Bearer ${key}`, "Accept-Profile": "intl" } });
-    if (r.ok) on = ((await r.json()) as { value: string }[])[0]?.value === "on";
-  } catch { /* unreadable: not paused */ }
-  pauseCache = { at: Date.now(), on };
-  return on;
+    const r = await fetch(`${base}/rest/v1/rpc/ai_gate`, { method: "POST", cache: "no-store", headers: { apikey: key!, Authorization: `Bearer ${key}`, "Content-Profile": "intl", "Content-Type": "application/json" }, body: "{}" });
+    if (r.ok) { const g = (await r.json()) as Gate; reason = gateReason({ paused: !!g.paused, cap: Number(g.cap) || 0, spent_today: Number(g.spent_today) || 0 }); }
+  } catch { /* unreadable: go ahead */ }
+  gateCache = { at: Date.now(), reason };
+  return reason;
 }
 export class AiPausedError extends Error {
-  constructor() { super("The Hub's AI is paused to save API spend (Admin can resume it)"); }
+  constructor(reason: string) { super(`The Hub's AI is on hold: ${reason} (to save API spend)`); }
 }
 
 export function claude(job: string) {
   return new Anthropic({
     fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
-      if (await aiPaused()) throw new AiPausedError();
+      const hold = await aiPaused();
+      if (hold) throw new AiPausedError(hold);
       const started = Date.now();
       const res = await fetch(url, init);
       if (/\/v1\/messages(\?|$)/.test(String(url))) {

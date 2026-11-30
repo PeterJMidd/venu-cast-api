@@ -4,7 +4,7 @@
 import type { sbAdmin } from "./supabase/server";
 import { dayStatus, stepLabel, type StepRow } from "./stepsplan";
 import { describe, summariseErrors, type DbError } from "./dberrors";
-import { summariseSpend, usd, type UsageRow } from "./ai";
+import { gateReason, summariseSpend, usd, type UsageRow } from "./ai";
 import { selectAll } from "./pages";
 
 type Db = ReturnType<typeof sbAdmin>;
@@ -111,9 +111,11 @@ export async function checkHealth(db: Db): Promise<Check[]> {
   // AI spend in the last day (every Claude call is metered - lib/ai.ts); hitting the account's usage limit stops all AI work
   const aiRows = await selectAll<UsageRow>((a, b) => db.from("ai_usage").select("at,job,model,input,output,cache_read,cache_write,cost_usd,status,error").gte("at", iso(24 * 60 * MIN)).order("id").range(a, b) as never);
   const sp = summariseSpend(aiRows);
-  const { data: pf } = await db.from("app_flags").select("value,note,updated_at").eq("key", "ai_paused").maybeSingle();
-  if (pf?.value === "on") out.push({ area: "AI", name: "AI paused", status: "warn",
-    detail: `${pf.note ?? "Paused"} - email triage, document reviews, task agents, the morning steps and the 7am update are on hold (email waits in the drop folder). Resume: py scripts/run-live.py scripts/ai-pause.ts with STATE=off` });
+  const { data: gate } = await db.rpc("ai_gate");
+  const hold = gateReason(gate ? { paused: !!gate.paused, cap: Number(gate.cap) || 0, spent_today: Number(gate.spent_today) || 0 } : null);
+  if (hold) out.push({ area: "AI", name: "AI on hold", status: "warn",
+    detail: `${hold} - email triage, document reviews, task agents, the morning steps and the 7am update are on hold (email waits in the drop folder). ${hold === "paused" ? "Resume: scripts/ai-pause.ts with STATE=off" : "It resumes at midnight Melbourne, or raise ai_daily_cap_usd"}` });
+  else if (gate) out.push({ area: "AI", name: "Daily AI spend cap", status: "ok", detail: `US$${Number(gate.spent_today).toFixed(2)} of US$${gate.cap} used today` });
   out.push({ area: "AI", name: "API spend (24 h)", status: sp.limitAt ? "fail" : "ok",
     detail: (sp.limitAt ? `USAGE LIMIT REACHED ${new Date(sp.limitAt).toLocaleString("en-AU", { timeZone: "Australia/Melbourne", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} - every AI step fails until it resets; ` : "") +
       `${usd(sp.total)} over ${sp.calls} calls${sp.failed ? ` (${sp.failed} failed)` : ""}` + (sp.jobs.length ? `; most: ${sp.jobs.slice(0, 4).map((j) => `${j.job} ${usd(j.cost)}`).join(", ")}` : "") });
