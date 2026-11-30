@@ -37,7 +37,7 @@ export default function BulkRun({ actionIds, mode = "execute" }: { actionIds: st
     const r = await fetch("/api/actions/run-all", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action_ids: actionIds, mode }) });
     const j = await r.json().catch(() => ({}));
     setBusy(false); setConfirm(false);
-    setMsg(r.ok ? `Queued ${j.queued}${j.skipped ? ` (${j.skipped} skipped: already worked on in the last 7 days or in progress)` : ""}.` : j.error ?? `Error ${r.status}`);
+    setMsg(r.ok ? `Queued ${j.queued}${j.skipped ? ` (${j.skipped} skipped: already worked on in the last 7 days or in progress)` : ""}${j.over_cap ? `; ${j.over_cap} more wait for the next batch (10 per batch)` : ""}.` : j.error ?? `Error ${r.status}`);
     invalidate("agent_batch", "agent_runs");
   }
   async function cancel() {
@@ -57,7 +57,7 @@ export default function BulkRun({ actionIds, mode = "execute" }: { actionIds: st
         </div>
       ) : (
         <>
-          <button onClick={() => setConfirm(true)} disabled={!actionIds.length} className={plans ? "btn-primary" : "btn-ghost"}>{plans ? `Draft plans for ${actionIds.length} tasks` : `▶ Do it on all ${actionIds.length} open`}</button>
+          <button onClick={() => setConfirm(true)} disabled={!actionIds.length} className={plans ? "btn-primary" : "btn-ghost"}>{plans ? `Draft plans for ${Math.min(actionIds.length, 10)} tasks` : `▶ Do it on ${Math.min(actionIds.length, 10)} open`}</button>
           <div className="mt-0.5 text-[11px] text-gray-500">{msg ?? (data ? `Last run ${new Date(data.batch.created_at).toLocaleDateString("en-AU")}: ${data.done} done${data.failed ? `, ${data.failed} failed or stopped` : ""}` : "")}</div>
         </>
       )}
@@ -65,15 +65,15 @@ export default function BulkRun({ actionIds, mode = "execute" }: { actionIds: st
         <Modal title={plans ? "Draft an execution plan for each task?" : "Do it on every open action?"} onClose={() => setConfirm(false)}>
           <div className="space-y-3 text-left text-sm">
             {plans ? (
-              <p>The task agent will write an execution plan for each of the <b>{actionIds.length}</b> tasks, four at a time: what is needed, how to do it, research, documents found, delegation, lodgement and completion, and the emails it could draft. Plans are posted on each task. Nothing is sent and nothing else changes.</p>
-            ) : <p>The task agent will work through the <b>{actionIds.length}</b> open actions in this list, four at a time, and on each one:</p>}
+              <p>The task agent will write an execution plan for each of the first <b>{Math.min(actionIds.length, 10)}</b> tasks, two at a time: what is needed, how to do it, research, documents found, delegation, lodgement and completion, and the emails it could draft. Plans are posted on each task. Nothing is sent and nothing else changes.</p>
+            ) : <p>The task agent will work through the first <b>{Math.min(actionIds.length, 10)}</b> open actions in this list, two at a time, and on each one:</p>}
             {!plans && <ul className="ml-5 list-disc text-gray-700">
               <li>research it and find and attach the documents</li>
               <li>save <b>email drafts</b> for anything that needs to go to someone. <b>Nothing is sent</b>: drafts wait in the action for a person</li>
               <li>add a follow-up action only where genuinely new work is needed</li>
               <li>say exactly what still needs a person</li>
             </ul>}
-            <p className="text-gray-600">Actions the agent already completed a run on in the last 7 days are skipped. It takes roughly {Math.max(1, Math.round((actionIds.length / 4) * 3))} minutes and uses AI credits for each action. You can stop it at any time.</p>
+            <p className="text-gray-600">Actions the agent already completed a run on in the last 7 days are skipped. <b>At most 10 tasks run per batch</b>, two at a time{actionIds.length > 10 ? ` - the other ${actionIds.length - 10} wait for the next batch` : ""}. Estimated AI cost: about US$0.50-1 per task (about US${Math.min(actionIds.length, 10) * 0.5}-{Math.min(actionIds.length, 10)} for this batch). The Hub's AI stops for the day once the daily spend cap is reached. You can stop it at any time.</p>
             <div className="flex justify-end gap-2"><button onClick={() => setConfirm(false)} className="btn-ghost">Cancel</button><button onClick={start} disabled={busy} className="btn-primary">{busy ? "Queuing…" : "Start"}</button></div>
           </div>
         </Modal>

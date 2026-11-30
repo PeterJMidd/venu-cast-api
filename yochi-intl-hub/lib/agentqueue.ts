@@ -5,7 +5,9 @@ import type { sbAdmin } from "./supabase/server";
 import { runAgent } from "./agent";
 
 type Db = ReturnType<typeof sbAdmin>;
-export const PARALLEL = 4;
+export const PARALLEL = 2;   // two at a time (was four) so a batch spends slowly enough to stop
+// a batch takes at most this many tasks (1-Dec-26: an uncapped "Run all" on ~38 tasks cost US$35 in an hour on Opus)
+export const BATCH_MAX = 10;
 const RECENT_DAYS = 7;
 
 export const BULK_NOTE = "BULK RUN: you are working through every open action. Prepare everything you can now: research, find and attach the documents, and save email drafts for anything that needs to go to someone (drafts only - nothing is ever sent). Only create a follow-up action if genuinely new work is needed that this action does not cover. If the action needs a decision or information only a person has, say exactly what and from whom under \"Still needs a person\".";
@@ -20,7 +22,8 @@ export async function queueAll(db: Db, actionIds: string[], userId: string, mode
       .in("action_id", ids.slice(i, i + 100)).or(`status.in.(queued,running),and(mode.eq.${mode},status.eq.done,created_at.gte.${since})`);
     for (const r of recent ?? []) skip.add(r.action_id);
   }
-  const todo = ids.filter((id) => !skip.has(id));
+  const eligible = ids.filter((id) => !skip.has(id));
+  const todo = eligible.slice(0, BATCH_MAX);
   const { data: batch } = await db.from("agent_batches").insert({ total: todo.length, mode, created_by: userId }).select("id").single();
   if (!batch) throw new Error("Could not create the batch");
   for (let i = 0; i < todo.length; i += 200) {
@@ -28,7 +31,7 @@ export async function queueAll(db: Db, actionIds: string[], userId: string, mode
       action_id: id, mode, status: "queued", question: mode === "execute" ? BULK_NOTE : null, created_by: userId, batch_id: batch.id,
     })));
   }
-  return { batch_id: batch.id, queued: todo.length, skipped: ids.length - todo.length, not_open: actionIds.length - ids.length };
+  return { batch_id: batch.id, queued: todo.length, skipped: ids.length - eligible.length, over_cap: eligible.length - todo.length, not_open: actionIds.length - ids.length };
 }
 
 // claim up to n queued runs (oldest first) and run them in parallel

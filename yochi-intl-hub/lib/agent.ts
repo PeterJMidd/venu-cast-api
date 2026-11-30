@@ -9,7 +9,7 @@
 // Yo-Chi data lake (yochi-lake MCP), SharePoint search (Graph) and the web.
 import { rulesFor } from "./learning";
 import Anthropic from "@anthropic-ai/sdk";
-import { claude, modelFor } from "./ai";
+import { claude, fallbackFor, modelFor } from "./ai";
 import type { sbAdmin } from "./supabase/server";
 import { graphToken } from "./mail";
 
@@ -208,7 +208,7 @@ export async function runAgent(db: Db, runId: string) {
       if (prev) task = `${task}\n\nCURRENT PLAN (${prev.source === "edited" ? "edited by the team" : prev.source === "placeholder" ? "placeholder drafted for review" : "previous proposal"}) - revise it; keep what the team changed unless their guidance says otherwise:\n${prev.body.slice(0, 8000)}`;
     }
 
-    let finalText = await agentLoop(task, run.mode, { run, action, visibleMarkets, isAdmin, marketCode, sources }, steps, db);
+    let finalText = await agentLoop(task, run.mode, { run, action, visibleMarkets, isAdmin, marketCode, sources }, steps, db, { model: run.batch_id ? modelFor("agentbatch") : undefined });
     if (!finalText) finalText = "_The agent ran out of steps before finishing. Try again with a narrower request._";
     const uniq = [...new Map(sources.map((s) => [s.url ?? s.title, s])).values()].slice(0, 40);
     await db.from("agent_runs").update({ status: "done", output: finalText, sources: uniq, steps, finished_at: new Date().toISOString() }).eq("id", runId);
@@ -236,7 +236,8 @@ export type ToolCtx = {
   visibleMarkets: string[]; isAdmin: boolean; marketCode: string | null; sources: Source[];
 };
 
-export async function agentLoop(task: string, mode: string, ctx: ToolCtx, steps: { tool: string; input: unknown }[], db: Db, opts: { maxTokens?: number } = {}): Promise<string> {
+export async function agentLoop(task: string, mode: string, ctx: ToolCtx, steps: { tool: string; input: unknown }[], db: Db, opts: { maxTokens?: number; model?: string } = {}): Promise<string> {
+  const model = opts.model ?? MODEL;
   const sources = ctx.sources;
     const client = claude("agent");
     const lakeUrl = process.env.YOCHI_LAKE_MCP_URL;
@@ -252,10 +253,10 @@ export async function agentLoop(task: string, mode: string, ctx: ToolCtx, steps:
     for (let turn = 0; turn < MAX_TURNS; turn++) {
       // streamed, so long pages (playbooks) are not cut off by request time limits
       const response = await client.beta.messages.stream({
-        model: MODEL,
+        model,
         max_tokens: opts.maxTokens ?? 16000,
-        betas: ["mcp-client-2025-11-20", "server-side-fallback-2026-07-01"],
-        fallbacks: "default",
+        betas: ["mcp-client-2025-11-20", ...(fallbackFor(model).betas ?? [])],
+        ...(fallbackFor(model).fallbacks ? { fallbacks: "default" as const } : {}),
         thinking: { type: "adaptive" },
         output_config: { effort: mode === "routine" ? "medium" : "high" },
         system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
