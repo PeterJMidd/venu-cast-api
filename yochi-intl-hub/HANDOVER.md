@@ -43,13 +43,15 @@ has **Run again** for a failed or skipped one. The step list and order live in `
 A Claude skill (`.claude/skills/intl-hub-daily`, scheduled weekday mornings on Peter's PC) is the operator on top:
 health check, missed-email catch-up, risk sanity check and plan guidance notes.
 
+**AI spend.** Every Claude call goes through `claude("<job>")` in `lib/ai.ts`, which records its tokens and estimated cost in `intl.ai_usage` (counts only, never the prompt). Health shows the last 24 hours' spend and fails if the account's usage limit was hit; `py scripts/run-live.py scripts/ai-usage.ts` (HOURS=24) lists spend by job. Which model each job uses is set in one table, `MODELS` in `lib/ai.ts`: Haiku reads and extracts (the first pass on SharePoint documents, turning research notes into rows, name matching, stale-proposal checks), Sonnet does the routine judgement (email triage, full document reviews, risk, done detection, recommendations, tidy-ups, chases, learning, P&L and monthly review), and Opus is kept for task plans and the research agent, the Monday briefing, the 7am update, legal-deadline research and the signed agreements tracker. Server-side fallback on a refusal is Opus-only (`fallbackFor`). On 1-Dec-26 the live key hit its monthly limit: document reviews were the main cost (about US$0.50 each on Opus, and most documents turned out not to be international), hence the Haiku first pass and the `_to_delete/` skip.
+
 ## Where the logic lives (`lib/`)
 | Area | Files |
 |---|---|
 | Email | `emailscan.ts`, `emailrun.ts`, `proposalmerge.ts` (fold repeats), `proposaltriage.ts` (stale check, bulk decide) |
 | Documents | `sourcesync.ts` (inventory, review, Word/PowerPoint text fallback), `docfold.ts`, `recommend.ts` |
 | Compliance and money | `obligationverify.ts`, `feecheck.ts`, `feeverify.ts`, `feeschedule.ts`, `lateinterest.ts`, `wht*.ts`, `recharges.ts`, `pnl.ts` |
-| Scheduling | `stepsplan.ts` (which steps, in what order, how a day is judged), `dailysteps.ts` (runs them), `health.ts`, `dberrors.ts`, `pages.ts` (`selectAll` / `selectIn` / `selectInAll` past the 1,000-row cap) |
+| Scheduling | `stepsplan.ts` (which steps, in what order, how a day is judged), `dailysteps.ts` (runs them), `health.ts`, `dberrors.ts`, `ai.ts` (metered Claude client, model per job), `pages.ts` (`selectAll` / `selectIn` / `selectInAll` past the 1,000-row cap) |
 | Tasks | `agent.ts` (agent loop + tools), `agentqueue.ts`, `donedetect.ts`, `waits.ts`, `hygiene.ts`, `workload.ts`, `riskradar.ts`, `dailyimprove.ts` |
 | Decisions | `decisions.ts` (the queue), `decisioncount.ts`, `decisions-rec.ts`, `recoutcome.ts` |
 | Learning | `learning.ts` (rules from corrections; ignores decisions "by Claude for ...") , `knowledgegen.ts` (playbooks) |

@@ -3,6 +3,7 @@
 // 2. A structured extraction turns its notes into fee terms with clauses/quotes.
 // 3. Each term is compared with intl.fee_terms -> findings awaiting a decision.
 import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { recordOutcome } from "./recoutcome";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
@@ -50,12 +51,11 @@ The Hub currently holds: ${JSON.stringify(hub ?? [])}
 Report in plain text: the document title and link, whether it is executed or only a draft, and each fee term with clause number and the exact wording.`,
       "ask", { run: null, action: null, visibleMarkets: [run.market_id], isAdmin: true, marketCode: m?.code ?? null, sources }, steps, db);
 
-    const client = new Anthropic();
+    const client = claude("feeverify");
     const res = await client.beta.messages.parse({
-      model: "claude-opus-5-5",
+      model: modelFor("feeverify"),
       max_tokens: 8000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      ...fallbackFor(modelFor("feeverify")),
       output_config: { effort: "low", format: betaZodOutputFormat(Extract) },
       messages: [{ role: "user", content: `Turn these research notes into structured fee terms. Use only what the notes state; null where not stated. rate_pct as a number (4 for 4%). amount as a number in the stated currency. Quote the agreement wording where given.\n\nNOTES:\n${notes}\n\nSOURCES: ${JSON.stringify(sources.slice(0, 20))}` }],
     });

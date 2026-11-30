@@ -59,6 +59,13 @@ const since = new Date(Date.now() - 26 * 3600_000).toISOString();
   console.log(`== DATABASE ERRORS (24 h): ${dg.length ? dg.length + " kinds" : "none"}`);
   for (const g of dg.slice(0, 15)) console.log(`  ${g.code ?? ""} ${describe(g)}`);
 
+  // API spend by job (every Claude call is metered - lib/ai.ts)
+  const { selectAll } = await import("../lib/pages");
+  const { summariseSpend, usd } = await import("../lib/ai");
+  const sp = summariseSpend(await selectAll((a, b) => db.from("ai_usage").select("at,job,model,input,output,cache_read,cache_write,cost_usd,status,error").gte("at", since).order("id").range(a, b) as never));
+  console.log(`== AI SPEND since ${since.slice(0, 16)}: ${usd(sp.total)}, ${sp.calls} calls${sp.failed ? `, ${sp.failed} failed` : ""}${sp.limitAt ? ` - USAGE LIMIT HIT ${sp.limitAt}` : ""}`);
+  for (const j of sp.jobs.slice(0, 12)) console.log(`  ${j.job.padEnd(16)} ${usd(j.cost).padStart(9)}  ${j.calls} calls, ${Math.round(j.input / 1000)}k in / ${Math.round(j.output / 1000)}k out  ${j.models.join(",")}`);
+
   const [{ data: risky }, { data: people }, { data: open }, { data: lr }, { data: ro }, { count: dirty }] = await Promise.all([
     db.from("actions").select("title,due_date,risk,risk_note,risk_next_step,risk_since,assignee_id").in("risk", ["at_risk", "late"]).not("status", "in", "(done,cancelled)").order("due_date").limit(300),
     db.from("profiles").select("id,full_name,weekly_capacity").eq("is_active", true),

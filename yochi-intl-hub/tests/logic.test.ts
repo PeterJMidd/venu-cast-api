@@ -535,3 +535,18 @@ test("an email sent to both peterm@ and finance@ is one email, not two", () => {
   assert.equal(sameEmail(a, { ...a, subject: "RE: UK dividend WHT" }), false);
   assert.equal(sameEmail(a, { ...a, received: "" }), false);
 });
+
+test("the AI meter reads tokens from plain and streamed responses and prices them", async () => {
+  const { usageOf, costOf } = await import("../lib/ai");
+  const j = usageOf(JSON.stringify({ model: "claude-opus-5-5", usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 5000, cache_creation_input_tokens: 0 } }));
+  assert.deepEqual(j, { model: "claude-opus-5-5", usage: { input: 1000, output: 200, cache_read: 5000, cache_write: 0 } });
+  const sse = [
+    'event: message_start', 'data: {"type":"message_start","message":{"model":"claude-haiku-5-5","usage":{"input_tokens":800,"output_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":300}}}',
+    'event: content_block_delta', 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}',
+    'event: message_delta', 'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":450}}', '',
+  ].join("\n");
+  assert.deepEqual(usageOf(sse), { model: "claude-haiku-5-5", usage: { input: 800, output: 450, cache_read: 0, cache_write: 300 } });
+  assert.equal(usageOf('{"type":"error","error":{"message":"limit"}}'), null);   // a failed call: recorded with its error, no tokens
+  assert.equal(costOf("claude-opus-5-5", { input: 1e6, output: 1e6, cache_read: 0, cache_write: 0 }), 24);
+  assert.equal(costOf("claude-haiku-5-5", { input: 1e6, output: 1e6, cache_read: 0, cache_write: 0 }), 0.6);
+});

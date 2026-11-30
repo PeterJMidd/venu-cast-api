@@ -3,6 +3,7 @@
 // minimums, P&L pack, email updates, new playbooks), then Claude writes a
 // short board-level review with a RAG status. market_id null = group review.
 import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import type { sbAdmin } from "./supabase/server";
 import { selectAll } from "./pages";
 
@@ -72,12 +73,11 @@ async function marketFacts(db: Db, marketIds: string[], period: string) {
 }
 
 async function write(system: string, prompt: string) {
-  const client = new Anthropic();
+  const client = claude("review");
   const res = await client.beta.messages.create({
-    model: "claude-opus-5-5",
+    model: modelFor("review"),
     max_tokens: 8000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
+    ...fallbackFor(modelFor("review")),
     output_config: { effort: "medium" },
     system,
     messages: [{ role: "user", content: prompt }],

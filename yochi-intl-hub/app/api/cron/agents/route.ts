@@ -1,3 +1,4 @@
+import { aiPaused } from "@/lib/ai";
 import { NextResponse } from "next/server";
 import { heartbeat, nestedErrors } from "@/lib/health";
 import { cronOk } from "@/lib/auth";
@@ -17,6 +18,7 @@ export const maxDuration = 800;
 // Works through queued agent runs, a few at a time.
 export async function GET(req: Request) {
   if (!cronOk(req)) return NextResponse.json({ error: "unauthorised" }, { status: 401 });
+  if (await aiPaused()) return NextResponse.json({ ok: true, paused: "The Hub's AI is paused to save API spend" });
   const db = sbAdmin();
   const started = new Date().toISOString();
   try {

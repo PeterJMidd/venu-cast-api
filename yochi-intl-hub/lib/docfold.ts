@@ -6,7 +6,7 @@
 // A folded finding is recorded as "folded: ..." with no decision time, so the learning loop never reads it as a
 // person setting it aside. Every fold can be undone (unfoldFinding).
 import { selectIn } from "./pages";
-import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
@@ -49,7 +49,7 @@ export async function foldFindings(db: Db, opts: { dry?: boolean; market?: strin
 
   const marketKeys = [...new Set(reviews.map((r) => r.market_id ?? "GRP"))].filter((m) => !opts.market || m === opts.market);
   const rules = await rulesFor(db, ["documents", "general"], { allMarkets: true });
-  const client = new Anthropic();
+  const client = claude("docfold");
   const now = new Date().toISOString();
   const changed = new Set<string>();
 
@@ -80,7 +80,7 @@ export async function foldFindings(db: Db, opts: { dry?: boolean; market?: strin
     const name = mid ? markets?.find((m) => m.id === mid)?.name ?? mk : "Group-wide";
     try {
       const msg = await client.beta.messages.stream({
-        model: "claude-opus-5-5", max_tokens: 32000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+        model: modelFor("docfold"), max_tokens: 32000, ...fallbackFor(modelFor("docfold")),
         output_config: { effort: "medium", format: betaZodOutputFormat(Out) },
         messages: [{ role: "user", content: `${rules}The Yo-Chi International Hub reviewed SharePoint documents for ${name} and proposed changes ("findings"). Many repeat each other: versions of the same document (draft, markup, clean, executed, "BACK UP <date>" copies) and the same fact noted in several files. Tidy the queue:
 1. groups: findings asking for the SAME change. Keep the one from the most authoritative document - executed/signed beats final beats drafts and markups; the latest dated version beats older copies and backups - with the clearest wording. Different entities, periods or clauses are NOT the same change.

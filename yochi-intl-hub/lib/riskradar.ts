@@ -2,7 +2,7 @@
 // read against its recent updates, linked emails, open wait and plan, and rated on track / at risk / late, with
 // the reason and the next step that would unblock it. A task that newly turns at risk / late queues a task
 // notification to its owner (the only kind of email the Hub sends) and shows in the 7am update.
-import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
@@ -63,7 +63,7 @@ export async function assessRisk(db: Db, opts: { limit?: number; ids?: string[];
   const code = (id: string | null) => markets?.find((m) => m.id === id)?.code ?? "GROUP";
   const who = (id: string | null) => people?.find((p) => p.id === id)?.full_name ?? "unassigned";
   const rules = await rulesFor(db, ["plans", "general"], { allMarkets: true });
-  const client = new Anthropic();
+  const client = claude("riskradar");
 
   for (let i = 0; i < todo.length; i += 12) {
     const chunk = todo.slice(i, i + 12);
@@ -93,7 +93,7 @@ ${e.map((x) => `- ${String(x.received_at).slice(0, 10)} ${x.from_address ?? ""}:
     });
     try {
       const msg = await client.beta.messages.stream({
-        model: "claude-opus-5-5", max_tokens: 6000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+        model: modelFor("riskradar"), max_tokens: 6000, ...fallbackFor(modelFor("riskradar")),
         output_config: { effort: "low", format: betaZodOutputFormat(Ratings) },
         messages: [{ role: "user", content: `${rules}You are the delivery-risk check for the Yo-Chi International Hub. Today is ${today}. For each task, judge whether it will be done by its due date:
 - on_track: recent progress and enough time left, or it is a small job.

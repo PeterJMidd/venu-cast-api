@@ -2,7 +2,7 @@
 //  - repeats of the same piece of work fold into one proposal (the others become 'merged' into it)
 //  - a proposal already covered by an existing task folds into that task (its email is linked there)
 // Nothing is dismissed and nothing is created; any merge can be undone from the Email inbox.
-import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
@@ -59,8 +59,8 @@ export async function mergeProposals(db: Db, opts: { dry?: boolean } = {}) {
   const pl = pend.map((p) => `${p.id} | ${code(p.market_id)} | ${p.title} | ${cut(`${p.description ?? ""} ${p.reason ?? ""}`, 220).replace(/\s+/g, " ")}`).join("\n");
   // done tasks count too: a proposal to file a return that has since been filed is covered
   const tl = (tasks ?? []).map((a) => `${a.id} | ${code(a.market_id)} | ${a.status} | ${a.title}`).join("\n");
-  const msg = await new Anthropic().beta.messages.stream({
-    model: "claude-opus-5-5", max_tokens: 16000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+  const msg = await claude("proposalmerge").beta.messages.stream({
+    model: modelFor("proposalmerge"), max_tokens: 16000, ...fallbackFor(modelFor("proposalmerge")),
     output_config: { effort: "medium", format: betaZodOutputFormat(Merge) },
     messages: [{ role: "user", content: `${rules}You tidy the Yo-Chi International Hub's queue of tasks proposed from email. Many proposals repeat each other because the same issue came up in several emails.
 1. groups: proposals for the SAME deliverable (same market or group-wide, same piece of work). Different periods (Q1 vs Q2 return), different entities, or one step vs the whole job are NOT duplicates. Keep the clearest, most complete one.

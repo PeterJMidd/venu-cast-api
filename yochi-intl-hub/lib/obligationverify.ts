@@ -7,6 +7,7 @@
 // 3. Each finding waits for a decision; accepting re-dates the calendar, keeping
 //    any raised task (moved, with a comment saying why).
 import Anthropic from "@anthropic-ai/sdk";
+import { claude, modelFor } from "./ai";
 import { recordOutcome } from "./recoutcome";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
@@ -113,8 +114,8 @@ export async function extractUrgent(db: Db, runId: string) {
   let q = db.from("issues").select("title").neq("status", "resolved");
   q = run.market_id ? q.eq("market_id", run.market_id) : q.is("market_id", null);
   const { data: open } = await q.limit(100);
-  const res = await new Anthropic().beta.messages.parse({
-    model: "claude-opus-5-5", max_tokens: 8000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+  const res = await claude("obligationverify").beta.messages.parse({
+    model: modelFor("obligationverify"), max_tokens: 8000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
     output_config: { effort: "low", format: betaZodOutputFormat(Urgent) },
     messages: [{ role: "user", content: `From this compliance research, list every URGENT problem that needs someone to act and is not simply a calendar date: money overdue to us or by us, tax not withheld or not paid, filings that may already be late, registrations missing, elections with a cut-off, conflicting records that change a deadline. One item per problem; merge duplicates. Skip routine future deadlines, and skip notes about the Hub's own records (wrong or missing Hub dates and obligations are handled separately). Facts only from the text.
 
@@ -171,9 +172,9 @@ Facts only; say "could not confirm" rather than guessing.`,
     if (notes.length < 400) throw new Error("The research ran out of steps before reporting. Try again.");
     await db.from("obligation_verifications").update({ research: notes.slice(0, 200000) }).eq("id", runId);  // kept even if the extraction fails
 
-    const client = new Anthropic();
+    const client = claude("obligationverify");
     const res = await client.beta.messages.parse({
-      model: "claude-opus-5-5",
+      model: modelFor("obligationverify"),
       max_tokens: 16000,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
@@ -361,8 +362,8 @@ For each: the official rule (web_search on the authority's own site, or the clau
 
 ${todo.map((f) => `- [${f.id}] ${f.title}${f.official.note ? ` (context: ${f.official.note.slice(0, 200)})` : ""}`).join("\n")}`,
       "ask", { run: null, action: null, visibleMarkets: run.market_id ? [run.market_id] : (allMarkets ?? []).map((x) => x.id), isAdmin: true, marketCode: m?.code ?? null, sources }, steps, db, { maxTokens: 32000 });
-    const res = await new Anthropic().beta.messages.parse({
-      model: "claude-opus-5-5", max_tokens: 8000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+    const res = await claude("obligationverify").beta.messages.parse({
+      model: modelFor("obligationverify"), max_tokens: 8000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
       output_config: { effort: "low", format: betaZodOutputFormat(Dates) },
       messages: [{ role: "user", content: `Turn these notes into one item per id below (use the ids exactly; frequency "unknown" and next_due "" where the notes could not confirm). Dates YYYY-MM-DD. Only what the notes state.\n\nIDS:\n${todo.map((f) => `${f.id} = ${f.title}`).join("\n")}\n\nNOTES:\n${notes}` }],
     });

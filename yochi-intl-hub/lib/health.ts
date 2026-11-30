@@ -4,6 +4,8 @@
 import type { sbAdmin } from "./supabase/server";
 import { dayStatus, stepLabel, type StepRow } from "./stepsplan";
 import { describe, summariseErrors, type DbError } from "./dberrors";
+import { summariseSpend, usd, type UsageRow } from "./ai";
+import { selectAll } from "./pages";
 
 type Db = ReturnType<typeof sbAdmin>;
 const MIN = 60_000;
@@ -105,6 +107,16 @@ export async function checkHealth(db: Db): Promise<Check[]> {
   const de = summariseErrors((dbe ?? []) as DbError[]);
   out.push({ area: "Database", name: "Failed database calls (24 h)", status: de.status,
     detail: de.groups.length ? de.groups.slice(0, 4).map(describe).join(" | ") + (de.groups.length > 4 ? ` | and ${de.groups.length - 4} more` : "") : "None" });
+
+  // AI spend in the last day (every Claude call is metered - lib/ai.ts); hitting the account's usage limit stops all AI work
+  const aiRows = await selectAll<UsageRow>((a, b) => db.from("ai_usage").select("at,job,model,input,output,cache_read,cache_write,cost_usd,status,error").gte("at", iso(24 * 60 * MIN)).order("id").range(a, b) as never);
+  const sp = summariseSpend(aiRows);
+  const { data: pf } = await db.from("app_flags").select("value,note,updated_at").eq("key", "ai_paused").maybeSingle();
+  if (pf?.value === "on") out.push({ area: "AI", name: "AI paused", status: "warn",
+    detail: `${pf.note ?? "Paused"} - email triage, document reviews, task agents, the morning steps and the 7am update are on hold (email waits in the drop folder). Resume: py scripts/run-live.py scripts/ai-pause.ts with STATE=off` });
+  out.push({ area: "AI", name: "API spend (24 h)", status: sp.limitAt ? "fail" : "ok",
+    detail: (sp.limitAt ? `USAGE LIMIT REACHED ${new Date(sp.limitAt).toLocaleString("en-AU", { timeZone: "Australia/Melbourne", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} - every AI step fails until it resets; ` : "") +
+      `${usd(sp.total)} over ${sp.calls} calls${sp.failed ? ` (${sp.failed} failed)` : ""}` + (sp.jobs.length ? `; most: ${sp.jobs.slice(0, 4).map((j) => `${j.job} ${usd(j.cost)}`).join(", ")}` : "") });
 
   // the email feed: a weekday with no new email for a day usually means the Power Automate flow has stopped
   const { data: lastMail } = await db.from("email_items").select("created_at").order("created_at", { ascending: false }).limit(1).maybeSingle();
