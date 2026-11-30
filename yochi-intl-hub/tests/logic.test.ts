@@ -7,7 +7,7 @@ import { royaltyDue, interestFor } from "../lib/lateinterest";
 import { certificateDue } from "../lib/whtdates";
 import { parseRoyalty } from "../lib/feecheck";
 import { CHANGED } from "../lib/knowledgegen";
-import { JANINE } from "../lib/emailscan";
+import { JANINE, sameEmail } from "../lib/emailscan";
 
 // ---- compliance calendar: occurrences are counted from the anchor (month-end safe) ----
 test("quarterly from 31 Jan keeps the month end (no drift to the 30th)", () => {
@@ -525,4 +525,13 @@ test("db errors: what a page may report, and who made a request", async () => {
   assert.equal(jwtSub(null), null);
   const s = summariseErrors([{ at: "2026-11-30T00:00:00Z", method: "PATCH", target: "actions", status: 403, code: "42501", message: "denied", source: "browser", page: "/actions" }]);
   assert.equal(describeErr(s.groups[0]), "update actions (on a page) /actions: denied");
+});
+
+test("an email sent to both peterm@ and finance@ is one email, not two", () => {
+  const a = { from: "bianca.veli@thebluerock.com.au", subject: "RE: SG dividend WHT", received: "2026-11-30T01:00:00Z" };
+  assert.equal(sameEmail(a, { ...a, from: "Bianca.Veli@thebluerock.com.au", received: "2026-11-30T01:00:40Z" }), true);   // the other mailbox's copy
+  assert.equal(sameEmail(a, { ...a, received: "2026-11-30T01:10:00Z" }), false);   // a later reply with the same subject
+  assert.equal(sameEmail(a, { ...a, from: "stephr@yochi.com.au" }), false);   // someone else on the thread
+  assert.equal(sameEmail(a, { ...a, subject: "RE: UK dividend WHT" }), false);
+  assert.equal(sameEmail(a, { ...a, received: "" }), false);
 });
