@@ -1,6 +1,6 @@
 // Live email feed (server only).
-// Power Automate saves every new email in peterm@'s inbox (finance@ lands
-// there too) as a JSON file in SharePoint "Finance/SYSTEMS/Intl Hub Email Drop".
+// Two Power Automate flows save every new email in peterm@'s inbox and in the finance@ shared mailbox (where the team
+// CC or forward international mail) as a JSON file in SharePoint "Finance/SYSTEMS/Intl Hub Email Drop".
 // Every 5 minutes this reads new files and the AI triages each email:
 //   - relates to an existing action  -> posted as an update on that action
 //   - new international work          -> suggested action in the admin Email inbox
@@ -50,6 +50,7 @@ For each email decide:
 - relevant: true only if it concerns the international business (an overseas market, partner, JV, franchise, foreign entity, international tax/withholding, overseas bank/adviser, royalties/recharges, international expansion or a new country). Domestic Australian operations, newsletters, marketing, vendor promotions, automated reports and FX market commentary are NOT relevant.
 - If it progresses, answers or changes an existing open action, set update_action_id to that action's id (only ids from the list) and update_text to a factual 1-3 sentence update: what happened, any decision, amount or date, and what is now needed.
 - If it asks for or creates new work that no open action covers, fill new_action: an imperative title, description with the specific ask, stream (setup|agreements|tax|accounting|statutory|commercial), the best owner from the team list by area (Hollie = international tax and SG/UK filings; Steven = USA; Shannon = other statutory and commercial; Krista = payroll; Peter = agreements, deals and anything from Janine), a due date if one is stated or implied (YYYY-MM-DD), priority (urgent if Janine asks or a deadline is within 5 days, else high/normal).
+- Team members copy (CC) or forward international emails to finance@ so the Hub sees them. When the sender is a Yo-Chi team member (an @yochi.com.au address in the team list) writing to an outside party with finance@ copied, or forwarding an email in, they are flagging work they are handling: a new_action's owner is that team member unless the team split plainly makes it someone else's. For a forwarded email, judge it by the forwarded original under "earlier in the thread": its sender is the sender for the contact and for the Janine rule, and its ask is the work.
 - An email can have both an update and a new action. Requests from Janine Allis (j@etc-etc.com.au) are always relevant.
 - new_market_name: only if a country/territory is discussed as a possible Yo-Chi market and it is not in the market list.
 - contact: an external sender who is an adviser, bank, partner, landlord or government contact (not Yo-Chi staff, not automated senders).
@@ -133,6 +134,14 @@ function parseMail(raw: Record<string, unknown>, f: { id: string; name: string; 
 }
 
 export const JANINE = /^j@etc-etc\.com\.au$/i;
+
+// The same email sent to both peterm@ and finance@ arrives once per mailbox, each copy with its own Graph id: treat
+// copies with the same sender and subject received within 3 minutes of each other as one email (the first one wins).
+export const SAME_MAIL_MS = 3 * 60_000;
+export function sameEmail(a: { from: string; subject: string; received: string }, b: { from: string; subject: string; received: string }) {
+  if (!a.received || !b.received || a.from.toLowerCase() !== b.from.toLowerCase() || a.subject.trim() !== b.subject.trim()) return false;
+  return Math.abs(Date.parse(a.received) - Date.parse(b.received)) <= SAME_MAIL_MS;
+}
 const DOC_TYPE = (name: string) =>
   /invoice|inv[-_ ]?\d/i.test(name) ? "invoice"
   : /agreement|mfa|licen[cs]e|deed|contract|term sheet|mou/i.test(name) ? "agreement"
@@ -181,7 +190,14 @@ export async function scanEmailDrop(db: Db) {
       const m = parseMail(raw, f, driveId);
       if (!m.id) throw new Error("no message id");
       const { data: dup } = await db.from("email_items").select("id").eq("graph_id", m.id).maybeSingle();
-      if (dup || SKIP(m)) {
+      let copy = mails.some((x) => sameEmail(x, m));
+      if (!dup && !copy && m.received && m.from) {
+        const t = Date.parse(m.received);
+        const { data: near } = await db.from("email_items").select("id").eq("from_address", m.from).eq("subject", m.subject)
+          .gte("received_at", new Date(t - SAME_MAIL_MS).toISOString()).lte("received_at", new Date(t + SAME_MAIL_MS).toISOString()).limit(1);
+        copy = !!near?.length;
+      }
+      if (dup || copy || SKIP(m)) {
         stats.skipped++;
         await db.from("email_drop_files").insert({ file_id: f.id, file_name: f.name, created_at: f.createdDateTime, outcome: "skipped" });
         continue;
