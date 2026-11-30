@@ -70,7 +70,17 @@ async function runStep(db: Db, step: string, day: string): Promise<Stats> {
       return { contact_merges_proposed: merges, xero_names_suggested: xero, firms_suggested: firms };
     }
     case "learning": return { rules_learned: (await runLearning(db)).new_rules };
-    case "tidy": return { tidy_ups: (await findTidyUps(db)).proposed, workload_moves: (await proposeRebalance(db)).proposed, owners_proposed: (await proposeOwners(db)).proposed };
+    case "tidy": {   // three separate AI checks: one failing doesn't stop the other two (the step still fails, naming it)
+      const out: Stats = {}, errs: string[] = [];
+      const part = async (name: string, label: string, f: () => Promise<{ proposed: number }>) => {
+        try { out[name] = (await f()).proposed; } catch (e) { errs.push(`${label}: ${e instanceof Error ? e.message : String(e)}`); }
+      };
+      await part("tidy_ups", "Task tidy-ups", () => findTidyUps(db));
+      await part("workload_moves", "Workload moves", () => proposeRebalance(db));
+      await part("owners_proposed", "Owners", () => proposeOwners(db));
+      if (errs.length) throw new Error(`${errs.join(" | ")} (done: ${JSON.stringify(out)})`);
+      return out;
+    }
     case "proposals": { const pm = await mergeProposals(db); return { folded: pm.into_proposal + pm.into_task, resolved_flagged: (await triageProposals(db, { limit: 60 })).resolved }; }
     case "docfold": { const df = await foldFindings(db); return { folded: df.into_finding + df.into_hub }; }
     case "recommend": return { findings: (await recommendFindings(db, { limit: 200 })).checked, contacts: (await recommendContacts(db)).checked, checks: (await recommendChecks(db)).checked };

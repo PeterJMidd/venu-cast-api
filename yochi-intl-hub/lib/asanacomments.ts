@@ -43,7 +43,8 @@ export async function pushComment(db: Db, commentId: string) {
   const { data: c } = await db.from("comments").select("id,body,mentions,author_id,asana_story_gid,actions!inner(asana_gid)").eq("id", commentId).single();
   const taskGid = (c?.actions as unknown as { asana_gid: string | null } | null)?.asana_gid;
   if (!c || c.asana_story_gid || !taskGid) return null;
-  const { data: who } = await db.from("profiles").select("full_name,email").eq("id", c.author_id).maybeSingle();
+  const { data: who } = c.author_id   // the Hub's own comments have no author
+    ? await db.from("profiles").select("full_name,email").eq("id", c.author_id).maybeSingle() : { data: null };
   try {
     const res = await asana<{ data: { gid: string } }>(`/tasks/${taskGid}/stories`, {
       method: "POST", body: JSON.stringify({ data: { html_text: commentHtml(who?.full_name ?? who?.email ?? "Hub user", c.body, (c.mentions ?? []) as Mention[]) } }),
