@@ -268,8 +268,8 @@
       "max_frequency": "1m0s",
       // Number of characters used in the email OTP.
       "otp_length": 8,
-      // Number of seconds before the email OTP expires (defaults to 1 hour).
-      "otp_expiry": 3600,
+      // Number of seconds before the email OTP expires (defaults to 1 hour; 24 hours here so invitations survive being opened later - 30-Nov-26).
+      "otp_expiry": 86400,
 
       // Use a production-ready SMTP server
       // "smtp": {

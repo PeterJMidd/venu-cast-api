@@ -33,7 +33,7 @@ export async function POST(req: Request) {
       if (u) {
         await db.from("profiles").upsert({ id: u.id, email, full_name: meta.full_name, organisation: meta.organisation, role, all_markets: meta.all_markets, is_active: true });
         try {
-          await sendAuthLink(db, email, "recovery", site);
+          await sendAuthLink(db, email, "recovery", site, undefined, auth.me.full_name ?? auth.me.email, { reinvite: !u.last_sign_in_at });
         } catch (e2) {
           return NextResponse.json({ error: e2 instanceof Error ? e2.message : String(e2) }, { status: 500 });
         }
