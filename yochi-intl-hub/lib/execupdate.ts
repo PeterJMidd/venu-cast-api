@@ -10,6 +10,7 @@ import { esc, sendMail, wrap } from "./mail";
 import { summariseDecisions } from "./decisioncount";
 import { snapshotMetrics, weekOnWeek } from "./metrics";
 import { checkHealth } from "./health";
+import { jobLabel, melbDay, summariseSpend, type UsageRow } from "./ai";
 import { selectAll } from "./pages";
 
 type Db = ReturnType<typeof sbAdmin>;
@@ -51,6 +52,11 @@ export async function gatherExec(db: Db) {
   const { data: outbox } = await selectAll((a, b) => db.from("email_drafts").select("kind,created_at").eq("status", "draft").order("id").range(a, b)).then((data) => ({ data }));
   const { data: risky } = await db.from("actions").select("title,market_id,assignee_id,due_date,risk,risk_note,risk_next_step,risk_since").in("risk", ["at_risk", "late"]).not("status", "in", "(done,cancelled)").order("due_date").limit(200);
   const { data: learned } = await db.from("learned_rules").select("rule,scope").eq("source", "learned").eq("status", "active").gte("created_at", since).limit(10);
+  // yesterday's AI spend (Melbourne day), from the meter on every Claude call (lib/ai.ts)
+  const aiRows = await selectAll<UsageRow>((a, b) => db.from("ai_usage").select("at,job,model,input,output,cache_read,cache_write,cost_usd,status,error").gte("at", new Date(Date.now() - 50 * 3600_000).toISOString()).order("id").range(a, b) as never).catch(() => [] as UsageRow[]);
+  const yday = melbDay(new Date(Date.now() - 86400_000).toISOString());
+  const aiY = summariseSpend(aiRows.filter((r) => melbDay(r.at) === yday));
+  const { data: gate } = await db.rpc("ai_gate");
   const count = <T,>(rows: T[] | null, key: (r: T) => string) => (rows ?? []).reduce<Record<string, number>>((a, r) => { const k = key(r); a[k] = (a[k] ?? 0) + 1; return a; }, {});
   return {
     date: today,
@@ -79,6 +85,8 @@ export async function gatherExec(db: Db) {
         longest_external: w.filter((x) => x.party_type === "external" && x.status !== "escalate").slice(0, 5).map(row), internal: w.filter((x) => x.party_type === "internal").map(row) }; })(),
     closed_by_hub_on_evidence: ((hubClosed ?? []) as unknown as { evidence: string; actions: { title: string } | null }[]).map((c) => ({ task: c.actions?.title, evidence: c.evidence.slice(0, 200) })),
     tasks_that_look_done_awaiting_a_yes: looksDone ?? 0,
+    ai_spend_yesterday: { total_usd: Math.round(aiY.total * 100) / 100, calls: aiY.calls, daily_cap_usd: gate ? Number(gate.cap) : null, limit_hit: !!aiY.limitAt,
+      top_jobs: aiY.jobs.slice(0, 3).map((j) => `${jobLabel(j.job)} US$${j.cost.toFixed(2)}`) },
     hub_health_problems: health.length ? health.map((c) => `${c.status === "fail" ? "PROBLEM" : "check"}: ${c.name} - ${c.detail}`) : "none - every scheduled job and queue is running",
     week_on_week: wow ?? "not available yet (history started 29 Nov 2026)",
     delivery_risk: { late: (risky ?? []).filter((r) => r.risk === "late").length, at_risk: (risky ?? []).filter((r) => r.risk === "at_risk").length,
@@ -145,6 +153,7 @@ export function renderExec(f: ExecFacts, w: z.infer<typeof Write>, site: string)
   ${w.watch.length ? h("Also worth knowing") + li(w.watch.map(esc)) : ""}
   ${h("What the Hub did overnight")}
   <p style="font-size:12px;color:#444;margin:4px 0">Plans refreshed ${f.hub_overnight.agent_runs["propose:done"] ?? 0} · "Do it" runs ${f.hub_overnight.agent_runs["execute:done"] ?? 0} · email drafts prepared ${f.hub_overnight.email_drafts_prepared} · documents read ${f.hub_overnight.documents_read} (${f.hub_overnight.document_updates_proposed} updates proposed) · emails captured ${f.hub_overnight.emails_captured} (${f.hub_overnight.relevant_emails} relevant) · deadlines verified ${esc(f.deadlines_verified)} · decisions waiting ${f.decisions_waiting}</p>
+  <p style="font-size:12px;color:#444;margin:4px 0"><b>AI spend yesterday:</b> US$${f.ai_spend_yesterday.total_usd.toFixed(2)} over ${f.ai_spend_yesterday.calls} calls${f.ai_spend_yesterday.daily_cap_usd ? ` (daily cap US$${f.ai_spend_yesterday.daily_cap_usd})` : ""}${f.ai_spend_yesterday.limit_hit ? ' <span style="color:#c53030">- the account hit its API usage limit</span>' : ""}${f.ai_spend_yesterday.top_jobs.length ? `; most: ${f.ai_spend_yesterday.top_jobs.map(esc).join(", ")}` : ""}. <a href="${site}/ai">AI spend</a></p>
   ${f.closed_by_hub_on_evidence.length || f.tasks_that_look_done_awaiting_a_yes ? `<p style="font-size:12px;color:#444;margin:4px 0"><b>Closed by the Hub on evidence:</b> ${f.closed_by_hub_on_evidence.length ? f.closed_by_hub_on_evidence.map((c) => esc(c.task ?? "")).join("; ") : "none"}${f.tasks_that_look_done_awaiting_a_yes ? ` · ${f.tasks_that_look_done_awaiting_a_yes} more look done and wait for your yes in Decisions` : ""}</p>` : ""}
   ${f.waiting_on_others.external || f.waiting_on_others.internal.length ? `<p style="font-size:12px;color:#444;margin:4px 0"><b>Waiting on others:</b> ${f.waiting_on_others.external} with advisers/partners${f.waiting_on_others.escalate.length ? ` (${f.waiting_on_others.escalate.length} silent after 3 chases: ${f.waiting_on_others.escalate.map((x) => esc(x.who)).join(", ")})` : ""}${f.waiting_on_others.internal.length ? `; waiting on Yo-Chi people: ${f.waiting_on_others.internal.map((x) => `${esc(x.who)} - ${esc(x.for)} (since ${x.since})`).join("; ")}` : ""}. <a href="${site}/waiting">Waiting page</a></p>` : ""}
   ${f.drafts_ready_to_send.total ? `<p style="font-size:12px;color:#444;margin:4px 0"><b>Outbox:</b> ${f.drafts_ready_to_send.total} draft${f.drafts_ready_to_send.total === 1 ? "" : "s"} ready to send (${f.drafts_ready_to_send.chases} chase${f.drafts_ready_to_send.chases === 1 ? "" : "s"}${f.drafts_ready_to_send.older_than_3_days ? `, ${f.drafts_ready_to_send.older_than_3_days} waiting over 3 days` : ""}). <a href="${site}/outbox">Open the Outbox</a></p>` : ""}
