@@ -9,13 +9,14 @@
 // Yo-Chi data lake (yochi-lake MCP), SharePoint search (Graph) and the web.
 import { rulesFor } from "./learning";
 import Anthropic from "@anthropic-ai/sdk";
+import { claude, modelFor } from "./ai";
 import type { sbAdmin } from "./supabase/server";
 import { graphToken } from "./mail";
 
 type Db = ReturnType<typeof sbAdmin>;
 type Source = { kind: string; title: string; url?: string };
 
-const MODEL = "claude-opus-5-5";
+const MODEL = modelFor("agent");
 const MAX_TURNS = 14;
 
 const SYSTEM = `You are the task agent inside the Yo-Chi International Hub, used by Yo-Chi's international team and its chair, Janine. Yo-Chi is an Australian frozen-yoghurt group expanding through joint ventures and master franchises (Singapore, UK, USA - Texas/Florida/New York/California, South East Asia, Hong Kong, GCC, Iberia, Canada, South Africa). Yochi IP Pty Ltd licenses the brand and receives royalties.
@@ -237,7 +238,7 @@ export type ToolCtx = {
 
 export async function agentLoop(task: string, mode: string, ctx: ToolCtx, steps: { tool: string; input: unknown }[], db: Db, opts: { maxTokens?: number } = {}): Promise<string> {
   const sources = ctx.sources;
-    const client = new Anthropic();
+    const client = claude("agent");
     const lakeUrl = process.env.YOCHI_LAKE_MCP_URL;
     const lakeToken = (process.env.YOCHI_LAKE_AUTH ?? "").replace(/^Bearer\s+/i, "");
     const tools: Anthropic.Beta.BetaToolUnion[] = [
@@ -258,6 +259,10 @@ export async function agentLoop(task: string, mode: string, ctx: ToolCtx, steps:
         thinking: { type: "adaptive" },
         output_config: { effort: mode === "routine" ? "medium" : "high" },
         system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
+        // automatic caching: each step re-sends the whole conversation so far (the task plus every document and
+        // search result read); the cache marker moves to the newest message, so earlier steps are read back at a
+        // twentieth of the price instead of paid in full every turn
+        cache_control: { type: "ephemeral" },
         tools,
         ...(lakeUrl && lakeToken
           ? { mcp_servers: [{ type: "url" as const, url: lakeUrl, name: "yochi-lake", authorization_token: lakeToken }] }
@@ -486,7 +491,7 @@ async function readDocument(driveId: string, itemId: string, question: string, s
   if (buf.length > MAX_PDF_BYTES) throw new Error(`${m.name} is too large to read in full (${Math.round(buf.length / 1e6)} MB)`);
   sources.push({ kind: "sharepoint", title: m.name, url: m.webUrl });
 
-  const client = new Anthropic();
+  const client = claude("agent");
   const res = await client.beta.messages.create({
     model: MODEL,
     max_tokens: 8000,

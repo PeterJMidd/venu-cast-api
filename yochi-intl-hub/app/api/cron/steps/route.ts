@@ -1,3 +1,4 @@
+import { aiPaused } from "@/lib/ai";
 import { NextResponse } from "next/server";
 import { heartbeat } from "@/lib/health";
 import { cronOk } from "@/lib/auth";
@@ -11,6 +12,7 @@ export const maxDuration = 800;
 // Every 5 minutes: run the morning job's queued steps in order (lib/dailysteps.ts). Idle most of the day.
 export async function GET(req: Request) {
   if (!cronOk(req)) return NextResponse.json({ error: "unauthorised" }, { status: 401 });
+  if (await aiPaused()) return NextResponse.json({ ok: true, paused: "The Hub's AI is paused to save API spend" });
   const db = sbAdmin();
   const started = new Date().toISOString();
   try {

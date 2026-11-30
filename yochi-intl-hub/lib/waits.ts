@@ -2,7 +2,7 @@
 //  recordWait:   called by done detection with what the evidence says the task is blocked on
 //  chaseWaits:   each morning, external parties past their chase date get a chase DRAFT (never sent);
 //                after 3 chases the wait is flagged to escalate (call them / go through the partner lead)
-import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import type { sbAdmin } from "./supabase/server";
 import { rulesFor } from "./learning";
 
@@ -82,7 +82,7 @@ export async function chaseWaits(db: Db, opts: { limit?: number; id?: string } =
   if (!due?.length) return stats;
   const { data: people } = await db.from("profiles").select("id,full_name,email");
   const rules = await rulesFor(db, ["drafts", "general"], { allMarkets: true });
-  const client = new Anthropic();
+  const client = claude("waits");
   for (const w of due) {
     const a = w.actions as unknown as { id: string; title: string; description: string | null; due_date: string | null; status: string; assignee_id: string | null; markets: { name: string } | null } | null;
     if (!a || ["done", "cancelled"].includes(a.status)) { await db.from("waits").update({ status: "resolved", resolved_at: new Date().toISOString() }).eq("id", w.id); continue; }
@@ -96,7 +96,7 @@ export async function chaseWaits(db: Db, opts: { limit?: number; id?: string } =
     const { data: em } = await db.from("email_items").select("subject,from_address,received_at,summary").eq("action_id", a.id).order("received_at", { ascending: false }).limit(5);
     try {
       const res = await client.messages.create({
-        model: "claude-opus-5-5", max_tokens: 1200,
+        model: modelFor("waits"), max_tokens: 1200,
         messages: [{ role: "user", content: `${rules}Write a short, courteous chase email from Yo-Chi to ${w.party_name}${w.party_email ? ` <${w.party_email}>` : ""} about: ${w.waiting_for}.
 Context: task "${a.title}" (${a.markets?.name ?? "group"})${a.due_date ? `, due ${a.due_date}` : ""}. We have been waiting since ${w.since}${w.last_heard ? `; last heard from them ${w.last_heard}` : ""}. This is chase number ${w.chases + 1}${w.chases ? " - be a little firmer and ask for a date" : ""}.
 Recent emails on this task: ${JSON.stringify(em ?? [])}

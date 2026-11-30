@@ -1,3 +1,4 @@
+import { aiPaused } from "@/lib/ai";
 import { NextResponse } from "next/server";
 import { cronOk } from "@/lib/auth";
 import { runEmailScan } from "@/lib/emailrun";
@@ -10,6 +11,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   console.log("[cron/email] start", { auth: cronOk(req), hasSecret: !!process.env.CRON_SECRET });
   if (!cronOk(req)) return NextResponse.json({ error: "unauthorised" }, { status: 401 });
+  if (await aiPaused()) return NextResponse.json({ ok: true, paused: "The Hub's AI is paused to save API spend" });
   return runEmailScan("email");
 }
 

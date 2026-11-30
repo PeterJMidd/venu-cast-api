@@ -5,6 +5,7 @@
 //                    PDF), files it in the Documents register and proposes Hub updates with evidence
 //  decideSource:     a person accepts or sets aside each proposed update (from Decisions)
 import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { recordOutcome } from "./recoutcome";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
@@ -20,6 +21,26 @@ const GRAPH = "https://graph.microsoft.com/v1.0";
 const SITE = "embraceyochi.sharepoint.com:/sites/YochiTeamSharepoint";
 const ROOT = "ALL-SHARES/1.International Confidential";
 export const TRACKER = /Signed_Agreements_Tracker_v\d+\.xlsx$/i;
+export const SET_ASIDE = /^_to_delete\//i;
+
+// First pass on a document (Haiku, a fraction of a cent): is it about the international business at all?
+const Check = z.object({
+  international: z.boolean().describe("true if the document could matter to the international business; true when unsure"),
+  reason: z.string().describe("one short line: what the document is"),
+});
+async function quickCheck(path: string, content: { text?: string; pdf?: string }) {
+  const ask = `Yo-Chi is an Australian frozen-yoghurt group expanding overseas through joint ventures, master franchises and foreign entities (Singapore, the UK, the USA, South-East Asia, Hong Kong and others). Could the document below matter to that international business - an overseas market, partner, JV or franchise deal, a foreign entity, its agreements, tax, filings, fees, royalties, banking, insurance, audit, KYC or compliance, or a trademark abroad?
+Answer false only when it plainly does not: marketing artwork or signage, product or ingredient specification sheets, nutrition sheets, photos, blank templates with nothing deal-specific, or purely domestic Australian documents. If in any doubt, answer true.
+FILE: ${path}`;
+  const msg = await claude("sourcecheck").beta.messages.parse({
+    model: modelFor("sourcecheck"), max_tokens: 2000,
+    output_config: { effort: "low", format: betaZodOutputFormat(Check) },
+    messages: [{ role: "user", content: content.pdf
+      ? [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: content.pdf }, title: path.split("/").pop() }, { type: "text", text: ask }]
+      : `${ask}\n\nDOCUMENT (start):\n${(content.text ?? "").slice(0, 30000)}` }],
+  });
+  return msg.parsed_output ?? null;
+}
 const NEVER_REVIEW = /(^|\/)(superseded|_to_delete|archive|old versions?)(\/|$)|\(\d+\)\.\w+$| - superseded|before v\d/i;
 const READABLE = /\.(pdf|docx?|xlsx?|pptx?|txt|csv|md)$/i;
 
@@ -219,8 +240,24 @@ export async function reviewSource(db: Db, itemId: string, driveId: string) {
   if (!f) return null;
   await db.from("source_files").update({ review_status: "reviewing", error: null }).eq("item_id", itemId);
   try {
+    // files someone has set aside for deletion are not worth reading at all
+    if (SET_ASIDE.test(f.path)) {
+      await db.from("source_files").update({ review_status: "skipped", reviewed_at: new Date().toISOString(), error: "In a folder set aside for deletion" }).eq("item_id", itemId);
+      return { findings: 0, relevant: false };
+    }
     const content = await readFile(driveId, itemId, f.name);
-    const wide = TRACKER.test(f.path) || !f.market_id;
+    const tracker = TRACKER.test(f.path);
+    // a cheap first pass (Haiku): marketing artwork, product sheets, blank templates and domestic files stop here
+    // instead of a full review against the whole Hub; anything in doubt goes on to the full review
+    if (!tracker) {
+      const first = await quickCheck(f.path, content).catch(() => null);   // a failed first pass never blocks the review
+      if (first && !first.international) {
+        await db.from("source_files").update({ review_status: "skipped", reviewed_at: new Date().toISOString(), error: `First pass: ${first.reason}`.slice(0, 500) }).eq("item_id", itemId);
+        return { findings: 0, relevant: false };
+      }
+    }
+    const reviewModel = tracker ? "claude-opus-5-5" : modelFor("sourcesync");
+    const wide = tracker || !f.market_id;
     const ctx = await hubContext(db, f.market_id, wide);
     const houseRules = await rulesFor(db, ["documents", "general"], { marketId: f.market_id, allMarkets: wide });
     const today = new Date().toLocaleDateString("en-CA", { timeZone: "Australia/Melbourne" });
@@ -231,9 +268,9 @@ ${houseRules}WHAT THE HUB HOLDS NOW: ${ctx}
 
 List only what should change in the Hub because of this document: obligations (recurring or one-off deadlines with a date) the Hub lacks or has wrong; actions someone must take; issues (risks, breaches, gaps, money owed); fee_check when the document changes fees, royalties or payment terms (the Hub will re-read the executed agreement); market field updates; external contacts named with an email; knowledge worth keeping. Quote the evidence. Do not repeat what the Hub already has. At most 40 updates, the most important first. Facts only from the document.`;
     // streamed with room to write: the tracker alone can hold dozens of differences
-    const msg = await new Anthropic().beta.messages.stream({
-      model: "claude-opus-5-5", max_tokens: 32000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
-      output_config: { effort: TRACKER.test(f.path) ? "high" : "low", format: betaZodOutputFormat(Review) },
+    const msg = await claude("sourcesync").beta.messages.stream({
+      model: reviewModel, max_tokens: 32000, ...fallbackFor(reviewModel),
+      output_config: { effort: tracker ? "high" : "low", format: betaZodOutputFormat(Review) },
       messages: [{ role: "user", content: content.pdf
         ? [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: content.pdf }, title: f.name }, { type: "text", text: ask }]
         : `${ask}

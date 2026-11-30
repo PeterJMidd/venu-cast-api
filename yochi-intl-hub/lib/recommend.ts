@@ -2,7 +2,7 @@
 // already holds for that market (market details, knowledge notes, tasks, deadlines, issues) and each suggested
 // contact against the email it came from, and says accept or set aside, how sure it is, and why. Nothing is
 // applied: a person selects the clear-cut ones on the Decisions page and confirms.
-import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
@@ -36,7 +36,7 @@ export async function recommendFindings(db: Db, opts: { limit?: number; force?: 
   if (!list.length) return stats;
   const { data: markets } = await db.from("markets").select("id,code,name,stage,partner_name,structure,yochi_share,entities,summary,next_milestone,next_milestone_date");
   const rules = await rulesFor(db, ["documents", "general"], { allMarkets: true });
-  const client = new Anthropic();
+  const client = claude("recommend");
   const byMarket = new Map<string, typeof list>();
   for (const t of list) byMarket.set(t.market_id ?? "GRP", [...(byMarket.get(t.market_id ?? "GRP") ?? []), t]);
   const recs = new Map<string, Rec>();   // `${rid}:${fid}` -> rec
@@ -60,7 +60,7 @@ ISSUES: ${(iss ?? []).map((i) => `${i.title} [${i.status}]`).join(" | ") || "non
       const ids = new Map(chunk.map((t, j) => [`F${j + 1}`, t]));
       try {
         const msg = await client.beta.messages.stream({
-          model: "claude-opus-5-5", max_tokens: 8000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+          model: modelFor("recommend"), max_tokens: 8000, ...fallbackFor(modelFor("recommend")),
           output_config: { effort: "low", format: betaZodOutputFormat(Out) },
           messages: [{ role: "user", content: `${rules}You advise the admin of the Yo-Chi International Hub on proposed changes read out of SharePoint documents. For each finding say accept or keep (set aside), how sure you are, and why in one short sentence.
 Accept when it adds something the Hub lacks and the document is authoritative (executed / final / current), or corrects a Hub value that is plainly wrong or out of date.
@@ -106,13 +106,13 @@ export async function recommendContacts(db: Db, opts: { force?: boolean } = {}) 
   const { data: known } = await selectAll((a, b) => db.from("contacts").select("full_name,organisation,email").eq("approved", true).order("id").range(a, b)).then((data) => ({ data }));
   const { data: firms } = await db.from("firms").select("name,category,email_domains").limit(500);
   const rules = await rulesFor(db, ["email_triage", "general"], { allMarkets: true });
-  const client = new Anthropic();
+  const client = claude("recommend");
   for (let i = 0; i < cs.length; i += 50) {
     const chunk = cs.slice(i, i + 50);
     const ids = new Map(chunk.map((c, j) => [`C${j + 1}`, c]));
     try {
       const msg = await client.beta.messages.stream({
-        model: "claude-opus-5-5", max_tokens: 6000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+        model: modelFor("recommend"), max_tokens: 6000, ...fallbackFor(modelFor("recommend")),
         output_config: { effort: "low", format: betaZodOutputFormat(Out) },
         messages: [{ role: "user", content: `${rules}The Yo-Chi International Hub suggested these people as contacts from email signatures. Accept the ones the international finance team will deal with again (advisers, partners, landlords, banks, auditors, government contacts on our files); keep (set aside) duplicates of known contacts, internal Yo-Chi staff, generic mailboxes, newsletter/marketing senders and one-off people with no ongoing role. "high" only when it is clear-cut.
 
@@ -179,7 +179,7 @@ export async function recommendChecks(db: Db, opts: { force?: boolean } = {}) {
   const stats = { checked: 0, accept: 0, keep: 0, high: 0 };
   if (!byMarket.size) return stats;
   const rules = await rulesFor(db, ["compliance", "general"], { allMarkets: true });
-  const client = new Anthropic();
+  const client = claude("recommend");
   const recs = new Map<string, { table: Item["table"]; m: Map<string, Rec> }>();
   for (const [mk, items] of byMarket) {
     const mid = mk === "GRP" ? null : mk;
@@ -192,7 +192,7 @@ export async function recommendChecks(db: Db, opts: { force?: boolean } = {}) {
       const ids = new Map(chunk.map((t, j) => [`D${j + 1}`, t]));
       try {
         const msg = await client.beta.messages.stream({
-          model: "claude-opus-5-5", max_tokens: 6000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+          model: modelFor("recommend"), max_tokens: 6000, ...fallbackFor(modelFor("recommend")),
           output_config: { effort: "medium", format: betaZodOutputFormat(Out) },
           messages: [{ role: "user", content: `${rules}You advise the admin of the Yo-Chi International Hub (${mid ? markets?.find((m) => m.id === mid)?.name : "group-wide"}) on findings from its compliance-date, urgent-problem and fee-term checks. For each, say accept or keep (keep = leave the Hub as it is / dismiss), how sure you are, and why in one short sentence.
 - Compliance dates: accept when the verified rule comes from the authority (or a firm adviser source) and fits the entity facts (FYE, incorporation, registration); keep when the source is weak, generic, or the entity facts are uncertain. "uncertain" items: keep unless the note shows the Hub is clearly wrong.

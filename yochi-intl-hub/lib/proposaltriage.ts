@@ -3,7 +3,7 @@
 //                   proposal is flagged resolved / current / unclear, with the email relied on. Flags only -
 //                   nothing changes until a person clears it.
 //  decideProposals: approve / mark resolved / dismiss many proposals at once (the inbox's bulk bar).
-import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
@@ -51,7 +51,7 @@ export async function triageProposals(db: Db, opts: { limit?: number; batch?: nu
   ]);
   const code = (id: string | null) => markets?.find((m) => m.id === id)?.code ?? "GROUP";
   const rules = await rulesFor(db, ["email_triage", "general"], { allMarkets: true });
-  const client = new Anthropic();
+  const client = claude("proposaltriage");
   const size = opts.batch ?? 12;
   for (let i = 0; i < props.length; i += size) {
     const chunk = props.slice(i, i + size);
@@ -78,7 +78,7 @@ ${tk.map(({ t }) => `- ${t.status}${t.completed_at ? ` (${String(t.completed_at)
     }
     try {
       const msg = await client.beta.messages.stream({
-        model: "claude-opus-5-5", max_tokens: 6000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+        model: modelFor("proposaltriage"), max_tokens: 6000, ...fallbackFor(modelFor("proposaltriage")),
         output_config: { effort: "low", format: betaZodOutputFormat(Verdicts) },
         messages: [{ role: "user", content: `${rules}Each proposal below is a task suggested from an older Yo-Chi international email. From the LATER emails and related tasks shown, decide whether the work is still outstanding:
 - resolved: a later email or a done task clearly shows it was done, answered, superseded or dropped. Cite the email.

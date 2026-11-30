@@ -9,7 +9,7 @@
 //   - not international               -> ignored
 // Nothing is ever sent. Raw emails stay admin-only; others see the summary.
 import { rulesFor } from "./learning";
-import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
@@ -223,7 +223,7 @@ export async function scanEmailDrop(db: Db) {
   const marketList = (markets ?? []).map((m) => `${m.code} = ${m.name}`).join("; ");
   const team = (people ?? []).map((p) => `${p.full_name ?? ""} <${p.email}>`).join("; ");
   const knownContacts = new Set((contacts ?? []).map((c) => (c.email ?? "").toLowerCase()));
-  const client = new Anthropic();
+  const client = claude("emailscan");
   const houseRules = await rulesFor(db as never, ["email_triage", "general"], { allMarkets: true });
 
   const groups: [Mail[], boolean][] = [[mails.filter((m) => !isHistory(m)), false], [mails.filter(isHistory), true]];
@@ -235,10 +235,9 @@ export async function scanEmailDrop(db: Db) {
     let results: z.infer<typeof Triage>["results"] = [];
     try {
       const res = await client.beta.messages.parse({
-        model: "claude-opus-5-5",
+        model: modelFor("emailscan"),
         max_tokens: 16000,
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
+        ...fallbackFor(modelFor("emailscan")),
         output_config: { effort: "low", format: betaZodOutputFormat(Triage) },
         system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
         messages: [{ role: "user", content: prompt }],

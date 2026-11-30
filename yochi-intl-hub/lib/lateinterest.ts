@@ -5,6 +5,7 @@
 //                   days late and interest accrued (only on terms a person has confirmed)
 //  draftNotice:     a chase task with an email draft (never sent) setting out the interest
 import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
@@ -46,8 +47,8 @@ Use search_sharepoint then read_document. Report, with clause numbers and exact 
 3. When other fees (initial, development, territory, design) fall due.
 Say whether the document you read is executed or a draft. If there is no interest clause, say so plainly.`,
       "ask", { run: null, action: null, visibleMarkets: [marketId], isAdmin: true, marketCode: m?.code ?? null, sources }, steps, db);
-    const res = await new Anthropic().beta.messages.parse({
-      model: "claude-opus-5-5", max_tokens: 4000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+    const res = await claude("lateinterest").beta.messages.parse({
+      model: modelFor("lateinterest"), max_tokens: 4000, ...fallbackFor(modelFor("lateinterest")),
       output_config: { effort: "low", format: betaZodOutputFormat(Extract) },
       messages: [{ role: "user", content: `Turn these notes into the structured late-payment terms. Use only what the notes state.\n\nNOTES:\n${notes}\n\nSOURCES: ${JSON.stringify(sources.filter((s) => s.url).slice(0, 15))}` }],
     });

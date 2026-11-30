@@ -1,7 +1,7 @@
 // Xero supplier names for firms (server only). Candidates come from the lake (every Xero supplier billed since
 // 1 Jan 2025, same filters as the firm fee refresh), narrowed per firm by name / domain tokens; one read decides
 // which are the same organisation AND the same service line. Proposals go to Decisions; accepting adds the name.
-import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
@@ -60,8 +60,8 @@ export async function suggestXeroNames(db: Db) {
 ${cands.map((c) => `  - "${c.c}": ${c.n} invoices, AUD ${Math.round(Number(c.aud)).toLocaleString()}, entities ${String(c.orgs).split(",").map((o) => ENTITY[Number(o)] ?? o).join("/")}; e.g. ${cut(c.descr, 160)}`).join("\n")}`);
   }
   if (!blocks.length) return { proposed: 0 };
-  const msg = await new Anthropic().beta.messages.stream({
-    model: "claude-opus-5-5", max_tokens: 8000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+  const msg = await claude("xeromatch").beta.messages.stream({
+    model: modelFor("xeromatch"), max_tokens: 8000, ...fallbackFor(modelFor("xeromatch")),
     output_config: { effort: "medium", format: betaZodOutputFormat(Out) },
     messages: [{ role: "user", content: `The Yo-Chi International Hub tracks what each firm in its register bills, from Xero suppliers listed against the firm. For each firm below, pick the candidate Xero suppliers that are the SAME organisation AND the same relationship described for the firm. Be strict:
 - Different businesses sharing a word are not matches (Axis Property is not Axis Consultants; Gallagher Bassett workers compensation is not the Gallagher insurance brokerage; Infinity Fire Protection is not The Infinity Saga).

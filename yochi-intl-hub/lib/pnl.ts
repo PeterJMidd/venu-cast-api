@@ -4,6 +4,7 @@
 // Columns: the month, the 2 months before, and the same month last year.
 // Optional AI commentary: headline, drivers, questions for the partner, agenda.
 import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import type { sbAdmin } from "./supabase/server";
 import { lakeQuery } from "./lake";
 
@@ -106,12 +107,11 @@ export async function buildPack(db: Db, marketId: string, period: string, userId
       db.from("issues").select("title,severity,status").eq("market_id", m.id).neq("status", "resolved"),
       db.from("fee_checks").select("period,status,notes,outstanding").eq("market_id", m.id).order("period", { ascending: false }).limit(4),
     ]);
-    const client = new Anthropic();
+    const client = claude("pnl");
     const res = await client.beta.messages.create({
-      model: "claude-opus-5-5",
+      model: modelFor("pnl"),
       max_tokens: 6000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      ...fallbackFor(modelFor("pnl")),
       output_config: { effort: "medium" },
       system: "You prepare the monthly P&L meeting pack for a Yo-Chi international partner market (frozen yoghurt JV / franchise). Write for the Yo-Chi CFO and chair: crisp, numeric, no filler. Australian English. Percentages are of sales.",
       messages: [{

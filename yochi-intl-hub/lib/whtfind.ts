@@ -2,6 +2,7 @@
 // searches SharePoint and the international email log; a structured extraction
 // turns its notes into one suggestion per credit note. Admins accept or dismiss.
 import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
@@ -40,12 +41,11 @@ Search SharePoint (try: "S45", "withholding tax", "WHT certificate", "IRAS", the
 Report, per credit note, the best matching file or email with its link and why it matches (month, amount, partner). Say plainly when nothing was found. Do not guess a link.`,
       "ask", { run: null, action: null, visibleMarkets: (markets ?? []).map((m) => m.id), isAdmin: true, marketCode: null, sources }, steps, db);
 
-    const client = new Anthropic();
+    const client = claude("whtfind");
     const res = await client.beta.messages.parse({
-      model: "claude-opus-5-5",
+      model: modelFor("whtfind"),
       max_tokens: 6000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      ...fallbackFor(modelFor("whtfind")),
       output_config: { effort: "low", format: betaZodOutputFormat(Found) },
       messages: [{ role: "user", content: `From these research notes, list a match only for credit notes where a specific file or email was found. Use only links that appear in the notes or sources. Credit notes: ${items.map((i) => i.credit_note).join(", ")}.\n\nNOTES:\n${notes}\n\nSOURCES: ${JSON.stringify(sources.slice(0, 40))}` }],
     });

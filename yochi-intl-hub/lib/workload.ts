@@ -55,7 +55,7 @@ export function validMove(kind: string, t: { due_date: string | null; deadlineLi
 }
 
 export async function proposeRebalance(db: Db) {
-  const { default: Anthropic } = await import("@anthropic-ai/sdk");
+  const { claude, fallbackFor, modelFor } = await import("./ai");
   const { betaZodOutputFormat } = await import("@anthropic-ai/sdk/helpers/beta/zod");
   const { z } = await import("zod");
   const { rulesFor } = await import("./learning");
@@ -95,8 +95,8 @@ export async function proposeRebalance(db: Db) {
     })),
   });
   const rules = await rulesFor(db, ["plans", "general"], { allMarkets: true });
-  const msg = await new Anthropic().beta.messages.stream({
-    model: "claude-opus-5-5", max_tokens: 32000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+  const msg = await claude("workload").beta.messages.stream({
+    model: modelFor("workload"), max_tokens: 32000, ...fallbackFor(modelFor("workload")),
     output_config: { effort: "medium", format: betaZodOutputFormat(Out) },
     messages: [{ role: "user", content: `${rules}You balance the Yo-Chi international finance team's workload. Today is ${today}.
 Team split (who should own what): Hollie Wang - international tax and SG/UK filings; Steven Thompson - USA; Shannon - other statutory and commercial; Krista - payroll; Peter Middleton - agreements and deals.
@@ -150,7 +150,7 @@ ${placeholder.map(row).join("\n") || "none"}` }],
 // Every open task with no person gets an owner proposed (Decisions, task tidy-ups), following the team split and
 // spreading the load. Separate from rebalancing, which is deliberately sparing; an unowned task always needs someone.
 export async function proposeOwners(db: Db) {
-  const { default: Anthropic } = await import("@anthropic-ai/sdk");
+  const { claude, fallbackFor, modelFor } = await import("./ai");
   const { betaZodOutputFormat } = await import("@anthropic-ai/sdk/helpers/beta/zod");
   const { z } = await import("zod");
   const { rulesFor } = await import("./learning");
@@ -171,8 +171,8 @@ export async function proposeOwners(db: Db) {
   const code = (id: string | null) => markets?.find((m) => m.id === id)?.code ?? "GROUP";
   const Out = z.object({ owners: z.array(z.object({ task_id: z.string(), owner_email: z.string(), reason: z.string() })) });
   const rules = await rulesFor(db, ["plans", "general"], { allMarkets: true });
-  const msg = await new Anthropic().beta.messages.stream({
-    model: "claude-opus-5-5", max_tokens: 32000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+  const msg = await claude("workload").beta.messages.stream({
+    model: modelFor("workload"), max_tokens: 32000, ...fallbackFor(modelFor("workload")),
     output_config: { effort: "medium", format: betaZodOutputFormat(Out) },
     messages: [{ role: "user", content: `${rules}Give every task below an owner from the Yo-Chi international finance team. Today is ${today}.
 Team split: Hollie Wang (holliew@yochi.com.au) - international tax and SG/UK filings; Steven Thompson (stevent@yochi.com.au) - USA; Shannon (shannonb@yochi.com.au) - other statutory, commercial, insurance and admin follow-up; Krista (kristal@yochi.com.au) - payroll; Peter Middleton (peterm@yochi.com.au) - agreements, deals, signing and decisions only he can make.

@@ -5,7 +5,7 @@
 //  - done with medium confidence, or tied to a compliance deadline (needs filing date, reference, copy)
 //    -> "Tasks that look done" in Decisions
 //  - partly done -> the remaining step is noted on the task, nothing closed
-import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
@@ -83,7 +83,7 @@ export async function detectDone(db: Db, opts: { limit?: number; actionIds?: str
   const deadlineLinked = new Set((deadlines ?? []).map((e) => e.action_id));
   const rules = await rulesFor(db, ["plans", "general"], { allMarkets: true });
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Australia/Melbourne" });
-  const client = new Anthropic();
+  const client = claude("donedetect");
 
   for (let i = 0; i < todo.length; i += BATCH) {
     const batch = todo.slice(i, i + BATCH);
@@ -106,7 +106,7 @@ DOCUMENTS: ${JSON.stringify(((docs ?? []) as unknown as { documents: Record<stri
     }
     try {
       const msg = await client.beta.messages.stream({
-        model: "claude-opus-5-5", max_tokens: 8000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+        model: modelFor("donedetect"), max_tokens: 8000, ...fallbackFor(modelFor("donedetect")),
         output_config: { effort: "medium", format: betaZodOutputFormat(Verdicts) },
         messages: [{ role: "user", content: `${rules}You check whether tasks in the Yo-Chi International Hub are now complete, from the evidence attached to each. Today is ${today}.
 A task is DONE only when the evidence shows its outcome actually happened - filed/lodged, paid/received, signed/executed, sent, confirmed in writing - for THIS task's occurrence or period (check dates against the task's due date and creation date; an older filing for an earlier period does not complete a new one). A promise, a plan, a draft, "will do", a request, or an unanswered question is NOT done. "Partly" = a real step happened but something specific is still left. When unsure, say not_done.

@@ -1,6 +1,6 @@
 // Suggested firms (server only). Contacts whose email domain matches no firm: one read proposes, per domain, either
 // adding it to an existing firm or a new firm entry. Accepting (decideFirm) applies it and links the people.
-import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
@@ -49,8 +49,8 @@ export async function suggestFirms(db: Db) {
     const { data } = await db.from("email_items").select("subject").ilike("from_address", `%@${d}`).order("received_at", { ascending: false }).limit(4);
     ev.set(d, (data ?? []).map((x) => cut(x.subject, 90)));
   }
-  const msg = await new Anthropic().beta.messages.stream({
-    model: "claude-opus-5-5", max_tokens: 8000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+  const msg = await claude("firmsuggest").beta.messages.stream({
+    model: modelFor("firmsuggest"), max_tokens: 8000, ...fallbackFor(modelFor("firmsuggest")),
     output_config: { effort: "low", format: betaZodOutputFormat(Out) },
     messages: [{ role: "user", content: `The Yo-Chi International Hub keeps a register of the firms the international finance team deals with (advisers, banks, partners, landlords ...). These email domains belong to approved contacts but match no firm. For each domain: if it is plainly an existing firm (a second domain, a regional office, a typo variant), use add_domain with that firm's exact name; otherwise new_firm with the organisation's proper name. yochi.com.au is Yo-Chi itself (internal). Landlords and property agents are "supplier" unless a JV partner.
 

@@ -3,6 +3,7 @@
 // international email log) and a structured extraction proposes one document
 // per deadline. Only links the agent actually found are kept.
 import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
@@ -50,12 +51,11 @@ Report, per event_id, the best matching file with its SharePoint link, the refer
       "ask", { run: null, action: null, visibleMarkets: (markets ?? []).map((m) => m.id), isAdmin: true, marketCode: null, sources }, steps, db);
 
     if (!notes.trim()) throw new Error("The search ran out of steps before reporting. Run it again.");
-    const client = new Anthropic();
+    const client = claude("filingfind");
     const res = await client.beta.messages.parse({
-      model: "claude-opus-5-5",
+      model: modelFor("filingfind"),
       max_tokens: 8000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      ...fallbackFor(modelFor("filingfind")),
       output_config: { effort: "low", format: betaZodOutputFormat(Found) },
       messages: [{ role: "user", content: `From these research notes, list a match only where a specific document was found for that deadline. Use only links that appear in the sources. Valid event_ids: ${evs.map((e) => e.id).join(", ")}.\n\nNOTES:\n${notes}\n\nSOURCES: ${JSON.stringify(sources.slice(0, 60))}` }],
     });

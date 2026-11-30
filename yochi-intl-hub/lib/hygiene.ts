@@ -1,7 +1,7 @@
 // Task tidy-ups (server only). Each morning one read over every open task proposes fixes - duplicates, wrong
 // market, missing stream, missing due date, owner outside the team split - as Decisions. A person accepts or
 // dismisses each; accepting applies it (a duplicate is merged into the task kept, with all its history).
-import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
@@ -45,8 +45,8 @@ export async function findTidyUps(db: Db) {
   const who = (id: string | null) => people?.find((p) => p.id === id)?.email ?? "";
   const rules = await rulesFor(db, ["general", "plans"], { allMarkets: true });
   const list = open.map((a) => `${a.id} | ${code(a.market_id)} | ${a.stream ?? "-"} | ${who(a.assignee_id) || a.assignee_text || "-"} | due ${a.due_date ?? "NONE"} | ${a.title} | ${cut(a.description, 160).replace(/\s+/g, " ")}`).join("\n");
-  const msg = await new Anthropic().beta.messages.stream({
-    model: "claude-opus-5-5", max_tokens: 32000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+  const msg = await claude("hygiene").beta.messages.stream({
+    model: modelFor("hygiene"), max_tokens: 32000, ...fallbackFor(modelFor("hygiene")),
     output_config: { effort: "medium", format: betaZodOutputFormat(Tidy) },
     messages: [{ role: "user", content: `${rules}You keep the Yo-Chi International Hub's open-task list tidy. Today is ${new Date().toLocaleDateString("en-CA", { timeZone: "Australia/Melbourne" })}.
 Find only CLEAR problems:

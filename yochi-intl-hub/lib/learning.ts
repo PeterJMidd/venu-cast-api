@@ -7,7 +7,7 @@
 //   - document / compliance / fee findings accepted or set aside
 //   - guidance notes people wrote on single tasks (generalised where they apply more widely)
 // Rules are kept in intl.learned_rules; admins can edit or retire them on the Learning page.
-import Anthropic from "@anthropic-ai/sdk";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
@@ -183,8 +183,8 @@ EXISTING RULES: ${JSON.stringify((rules ?? []).map((r) => ({ id: r.id, scope: r.
 
 WHAT PEOPLE DID:
 ${JSON.stringify(s).slice(0, 150000)}`;
-    const msg = await new Anthropic().beta.messages.stream({
-      model: "claude-opus-5-5", max_tokens: 16000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+    const msg = await claude("learning").beta.messages.stream({
+      model: modelFor("learning"), max_tokens: 16000, ...fallbackFor(modelFor("learning")),
       output_config: { effort: "medium", format: betaZodOutputFormat(Lesson) },
       messages: [{ role: "user", content: prompt }],
     }).finalMessage();
