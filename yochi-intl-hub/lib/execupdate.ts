@@ -2,7 +2,7 @@
 // Requested explicitly by Peter on 29 Nov 2026 - the one scheduled email besides task
 // notifications and the digest. Facts come from the Hub; Claude writes the headline,
 // the short summary and the recommendations from those facts only.
-import { claude, modelFor } from "./ai";
+import { claude, fallbackFor, modelFor } from "./ai";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { sbAdmin } from "./supabase/server";
@@ -109,7 +109,7 @@ const Write = z.object({
 
 export async function writeExec(facts: ExecFacts) {
   const res = await claude("execupdate").beta.messages.parse({
-    model: modelFor("execupdate"), max_tokens: 6000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+    model: modelFor("execupdate"), max_tokens: 6000, ...fallbackFor(modelFor("execupdate")),
     output_config: { effort: "medium", format: betaZodOutputFormat(Write) },
     system: "You write Yo-Chi's 7am international executive update for the CFO (Peter). Plain Australian English, numbers and names, no filler, nothing not in the facts. Recommendations must be concrete actions with an owner and a date, chosen for impact: money owed, legal/tax exposure, deadlines, then progress.",
     messages: [{ role: "user", content: `Facts from the International Hub for ${facts.date}:\n${JSON.stringify(facts).slice(0, 120000)}` }],

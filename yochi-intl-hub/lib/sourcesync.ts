@@ -256,7 +256,7 @@ export async function reviewSource(db: Db, itemId: string, driveId: string) {
         return { findings: 0, relevant: false };
       }
     }
-    const reviewModel = tracker ? "claude-opus-5-5" : modelFor("sourcesync");
+    const reviewModel = modelFor(tracker ? "sourcetracker" : "sourcesync");
     const wide = tracker || !f.market_id;
     const ctx = await hubContext(db, f.market_id, wide);
     const houseRules = await rulesFor(db, ["documents", "general"], { marketId: f.market_id, allMarkets: wide });

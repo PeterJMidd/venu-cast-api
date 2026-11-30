@@ -48,7 +48,7 @@ export async function findFilings(db: Db, searchId: string) {
 ${JSON.stringify(list)}
 Search SharePoint with the filing name, the authority, the entity and the period (e.g. "S45 July 2026", "VAT return Q3 2026 I Love Yochi", "Sunbiz annual report"). Prefer files in the market's folder or a Tax / Compliance / Filings folder. Open a document with read_document only when the title does not show which period it covers.
 Report, per event_id, the best matching file with its SharePoint link, the reference and lodgement date if shown, and why it matches. Say plainly when nothing was found. Never guess a link.`,
-      "ask", { run: null, action: null, visibleMarkets: (markets ?? []).map((m) => m.id), isAdmin: true, marketCode: null, sources }, steps, db);
+      "ask", { run: null, action: null, visibleMarkets: (markets ?? []).map((m) => m.id), isAdmin: true, marketCode: null, sources }, steps, db, { model: modelFor("research"), job: "research" });
 
     if (!notes.trim()) throw new Error("The search ran out of steps before reporting. Run it again.");
     const client = claude("filingfind");

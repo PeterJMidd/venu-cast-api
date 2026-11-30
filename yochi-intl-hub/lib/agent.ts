@@ -236,10 +236,10 @@ export type ToolCtx = {
   visibleMarkets: string[]; isAdmin: boolean; marketCode: string | null; sources: Source[];
 };
 
-export async function agentLoop(task: string, mode: string, ctx: ToolCtx, steps: { tool: string; input: unknown }[], db: Db, opts: { maxTokens?: number; model?: string } = {}): Promise<string> {
+export async function agentLoop(task: string, mode: string, ctx: ToolCtx, steps: { tool: string; input: unknown }[], db: Db, opts: { maxTokens?: number; model?: string; job?: string } = {}): Promise<string> {
   const model = opts.model ?? MODEL;
   const sources = ctx.sources;
-    const client = claude("agent");
+    const client = claude(opts.job ?? "agent");
     const lakeUrl = process.env.YOCHI_LAKE_MCP_URL;
     const lakeToken = (process.env.YOCHI_LAKE_AUTH ?? "").replace(/^Bearer\s+/i, "");
     const tools: Anthropic.Beta.BetaToolUnion[] = [
@@ -496,8 +496,7 @@ async function readDocument(driveId: string, itemId: string, question: string, s
   const res = await client.beta.messages.create({
     model: MODEL,
     max_tokens: 8000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
+    ...fallbackFor(modelFor("agent")),
     output_config: { effort: "low" },
     messages: [{
       role: "user",

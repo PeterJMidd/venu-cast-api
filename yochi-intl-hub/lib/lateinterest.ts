@@ -46,7 +46,7 @@ Use search_sharepoint then read_document. Report, with clause numbers and exact 
 2. When royalties must be paid (e.g. "within 15 days after the end of each month") and when reports are due.
 3. When other fees (initial, development, territory, design) fall due.
 Say whether the document you read is executed or a draft. If there is no interest clause, say so plainly.`,
-      "ask", { run: null, action: null, visibleMarkets: [marketId], isAdmin: true, marketCode: m?.code ?? null, sources }, steps, db);
+      "ask", { run: null, action: null, visibleMarkets: [marketId], isAdmin: true, marketCode: m?.code ?? null, sources }, steps, db, { model: modelFor("research"), job: "research" });
     const res = await claude("lateinterest").beta.messages.parse({
       model: modelFor("lateinterest"), max_tokens: 4000, ...fallbackFor(modelFor("lateinterest")),
       output_config: { effort: "low", format: betaZodOutputFormat(Extract) },
