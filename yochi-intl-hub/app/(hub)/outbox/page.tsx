@@ -9,15 +9,12 @@ import { differenceInCalendarDays, parseISO } from "date-fns";
 import { sb } from "@/lib/supabase/client";
 import { must, useInvalidate, useMarkets, useMe } from "@/lib/hooks";
 import { Empty } from "@/components/ui";
+import { composeLink, copyDraftBody } from "@/lib/compose";
 
 type D = { id: string; action_id: string; kind: string; to_addresses: string | null; cc_addresses: string | null; subject: string; body: string; status: string;
   created_at: string; edited_at: string | null; actions: { title: string; market_id: string | null; due_date: string | null; assignee_id: string | null } | null };
 const KIND: Record<string, string> = { chase: "Chase", task: "From a task", notice: "Late-payment notice" };
 
-const composeUrl = (d: { to_addresses: string | null; cc_addresses: string | null; subject: string; body: string }) =>
-  "https://outlook.office.com/mail/deeplink/compose?" + new URLSearchParams({
-    ...(d.to_addresses ? { to: d.to_addresses } : {}), ...(d.cc_addresses ? { cc: d.cc_addresses } : {}), subject: d.subject, body: d.body,
-  }).toString().replace(/\+/g, "%20");
 
 export default function OutboxPage() {
   const { data: me } = useMe();
@@ -103,7 +100,8 @@ function DraftRow({ d, canEdit, market, age, meId, onChange }: { d: D; canEdit: 
       ) : <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded bg-gray-50 p-2 font-sans text-xs text-gray-800">{d.body}</pre>}
       {canEdit && !edit && (
         <div className="flex flex-wrap gap-3 text-xs">
-          <a href={composeUrl(current)} target="_blank" rel="noreferrer" onClick={() => mark("used")} className="font-medium text-brand-700 underline">Open in Outlook</a>
+          <a href={composeLink(current).url} target="_blank" rel="noreferrer" onClick={() => { copyDraftBody(current); mark("used"); }} className="font-medium text-brand-700 underline">Open in Outlook</a>
+          {composeLink(current).pasted && <span className="text-gray-500">(long draft: the text is copied - paste it into the message)</span>}
           <button onClick={() => setEdit(true)} className="text-brand-700 underline">Edit</button>
           <button onClick={() => navigator.clipboard.writeText(`Subject: ${d.subject}\n\n${d.body}`)} className="text-brand-700 underline">Copy</button>
           <button onClick={() => mark("discarded")} className="text-gray-500 underline">Discard</button>
