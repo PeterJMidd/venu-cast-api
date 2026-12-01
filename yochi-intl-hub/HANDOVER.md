@@ -49,6 +49,7 @@ health check, missed-email catch-up, risk sanity check and plan guidance notes.
 | Area | Files |
 |---|---|
 | Email | `emailscan.ts`, `emailrun.ts`, `proposalmerge.ts` (fold repeats), `proposaltriage.ts` (stale check, bulk decide) |
+| Audit checklist | `auditchecklist.ts` (`/audit` page, `/api/audit`; tables `audit_items`, `audit_runs`): per market and the group, what the law and our agreements require in six areas (tax, company, payroll, accounting, regulatory, agreements) as LODGED / CHECKED / SAVED ticks. An admin queues a market ("Draft" / "Refresh from the law" / "Draft or refresh every market"); the agents cron researches one at a time (Haiku look-ups, effort medium, 64k output; Sonnet drafts the items, about US$0.17 a market), merges by area + title without touching ticks, then Haiku suggests the saved copy from the market's SharePoint index. A trigger stamps who ticked and when; every change is in `audit_log`. `scripts/audit-run.ts` (MARKET=SG or group) runs one now. |
 | Documents | `sourcesync.ts` (inventory, review, Word/PowerPoint text fallback), `docfold.ts`, `recommend.ts` |
 | Compliance and money | `obligationverify.ts`, `feecheck.ts`, `feeverify.ts`, `feeschedule.ts`, `lateinterest.ts`, `wht*.ts`, `recharges.ts`, `pnl.ts` |
 | Scheduling | `stepsplan.ts` (which steps, in what order, how a day is judged), `dailysteps.ts` (runs them), `health.ts`, `dberrors.ts`, `ai.ts` (metered Claude client, model per job), `pages.ts` (`selectAll` / `selectIn` / `selectInAll` past the 1,000-row cap) |

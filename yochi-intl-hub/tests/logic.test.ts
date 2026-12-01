@@ -563,3 +563,20 @@ test("AI spend counts by Melbourne day, not UTC", async () => {
   assert.equal(jobLabel("sourcecheck"), "Document first pass");
   assert.equal(jobLabel("something-new"), "something-new");
 });
+
+test("refreshing an audit checklist updates the description but never the ticks, and links only known obligations", async () => {
+  const { mergeDraft } = await import("../lib/auditchecklist");
+  const draft = { area: "tax" as const, title: "Lodge the GST F5 return ", detail: "Quarterly GST return to IRAS", legal_basis: "GST Act s.41", source_url: "https://www.iras.gov.sg/gst",
+    authority: "IRAS", entity: "Yochi Asia Pte Ltd", owed_by: "partner" as const, frequency: "quarterly" as const, period: "Q3 2026", due_date: "2026-10-31", evidence: "GST F5 acknowledgement",
+    applies: "yes" as const, na_reason: "", confidence: "high" as const, obligation_id: "ob-1" };
+  const existing = [{ id: "a1", area: "tax", title: "lodge the gst f5 return" }];
+  const r = mergeDraft(existing, draft, new Set(["ob-1"]));
+  assert.equal(r.update?.id, "a1");
+  assert.equal(r.update?.obligation_id, "ob-1");
+  for (const k of ["lodged", "checked", "saved", "saved_url", "notes"]) assert.equal(k in (r.update as object), false, `${k} must not be touched`);
+  const n = mergeDraft(existing, { ...draft, title: "Register for GST", obligation_id: "made-up", source_url: "not a link", due_date: "soon" }, new Set(["ob-1"]));
+  assert.equal(n.insert?.title, "Register for GST");
+  assert.equal(n.insert?.obligation_id, null);
+  assert.equal(n.insert?.source_url, null);
+  assert.equal(n.insert?.due_date, null);
+});
