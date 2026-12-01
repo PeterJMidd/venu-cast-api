@@ -9,6 +9,7 @@ import { sb } from "@/lib/supabase/client";
 import { useInvalidate, useMarkets, useMe } from "@/lib/hooks";
 import { selectAll } from "@/lib/pages";
 import { Empty, Section } from "@/components/ui";
+import { AuditRecords, isGap, openIssue, type Rec, type RecReview } from "@/components/AuditRecords";
 
 const AREAS = ["tax", "company", "payroll", "accounting", "regulatory", "agreements"] as const;
 const AREA_LABEL: Record<string, string> = { tax: "Tax", company: "Company law", payroll: "Payroll & employment", accounting: "Accounting & audit", regulatory: "Licences & regulatory", agreements: "Agreements" };
@@ -42,6 +43,15 @@ export default function AuditPage() {
     queryFn: async () => ((await sb().from("audit_runs").select("id,market_id,status,added,updated,error,created_at,finished_at").order("created_at", { ascending: false }).limit(200)).data ?? []) as Run[],
     refetchInterval: (q) => ((q.state.data as Run[] | undefined)?.some((r) => r.status === "queued" || r.status === "running") ? 15_000 : false),
   });
+  const { data: recs } = useQuery({
+    queryKey: ["audit_records"],
+    queryFn: () => selectAll<Rec>((a, b) => sb().from("audit_records").select("*").order("sort").order("id").range(a, b)),
+  });
+  const { data: recReviews } = useQuery({
+    queryKey: ["audit_record_reviews"],
+    queryFn: async () => ((await sb().from("audit_record_reviews").select("market_id,summary,reviewed_on,created_at").order("created_at", { ascending: false }).limit(500)).data ?? []) as RecReview[],
+  });
+  const [tab, setTab] = useState<"law" | "documents" | "setup">("law");
   const [sel, setSel] = useState<string | null>(null);
   const [show, setShow] = useState<"outstanding" | "all" | "na">("outstanding");
   const [msg, setMsg] = useState("");
@@ -55,7 +65,12 @@ export default function AuditPage() {
     const all = rowsFor(k).filter((i) => i.applies !== "na");
     return { n: all.length, lodged: all.filter((i) => i.lodged).length, checked: all.filter((i) => i.checked).length, saved: all.filter((i) => i.saved).length, open: all.filter((i) => !done(i)).length };
   };
-  const current = sel ?? [...visible.map((m) => m.id), GROUP].find((k) => rowsFor(k).length) ?? (visible[0] ? visible[0].id : GROUP);
+  const recsFor = (k: string) => (recs ?? []).filter((r) => key(r.market_id) === k);
+  const docSummary = (k: string) => {
+    const r = recsFor(k), docs = r.filter((x) => x.section === "documents" && x.status !== "not_needed" && x.status !== "superseded");
+    return { docs: docs.length, executed: docs.filter((x) => x.status === "executed").length, gaps: r.filter(isGap).length, issues: r.filter(openIssue).length };
+  };
+  const current = sel ??[...visible.map((m) => m.id), GROUP].find((k) => rowsFor(k).length) ?? (visible[0] ? visible[0].id : GROUP);
   const name = (k: string) => (k === GROUP ? "Group (Australian entities)" : markets?.find((m) => m.id === k)?.name ?? "");
 
   async function post(body: Record<string, unknown>, ok: string) {
@@ -78,16 +93,16 @@ export default function AuditPage() {
     <div className="space-y-4">
       <div>
         <h1 className="text-xl font-semibold">Audit checklist</h1>
-        <p className="mt-1 max-w-3xl text-sm text-gray-600">For each market, what the law and our agreements require of our entities: tax, company law, payroll, accounting and audit, licences and regulatory, and agreements. Tick each item when it is <b>lodged</b>, when someone has <b>checked</b> it, and when the copy is <b>saved</b> in SharePoint. The Hub drafts each market&apos;s list from research (verify anything marked uncertain) and suggests the saved copy from the SharePoint index; every tick is recorded with who and when.</p>
+        <p className="mt-1 max-w-3xl text-sm text-gray-600">A full audit of each market&apos;s entry and compliance, in three tabs. <b>Law &amp; lodgements</b>: what the law and our agreements require of our entities (tax, company law, payroll, accounting and audit, licences and regulatory, agreements). <b>Documents</b>: every document the market should hold, linked to SharePoint, whether it is executed, and any issue. <b>Advisers &amp; systems</b>: local advisers, systems (accounting, POS, inventory, payroll and more) and operating set-up. On the first tab, tick each item when it is <b>lodged</b>, when someone has <b>checked</b> it, and when the copy is <b>saved</b> in SharePoint. The Hub drafts each market&apos;s list from research (verify anything marked uncertain) and suggests the saved copy from the SharePoint index; every tick is recorded with who and when.</p>
       </div>
 
       <Section title="All markets" action={admin ? <button disabled={busy} onClick={() => post({ queue: "all" }, "Queued")} className="btn-ghost text-xs">Draft or refresh every market</button> : undefined}>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
-            <thead><tr className="text-left text-xs text-gray-500"><th className="font-medium">Market</th><th className="text-right font-medium">Items</th><th className="hidden text-right font-medium sm:table-cell">Lodged</th><th className="hidden text-right font-medium sm:table-cell">Checked</th><th className="hidden text-right font-medium sm:table-cell">Saved</th><th className="text-right font-medium">Outstanding</th><th className="hidden pl-3 font-medium sm:table-cell">List drafted</th></tr></thead>
+            <thead><tr className="text-left text-xs text-gray-500"><th className="font-medium">Market</th><th className="text-right font-medium">Items</th><th className="hidden text-right font-medium sm:table-cell">Lodged</th><th className="hidden text-right font-medium sm:table-cell">Checked</th><th className="hidden text-right font-medium sm:table-cell">Saved</th><th className="text-right font-medium">Outstanding</th><th className="hidden text-right font-medium md:table-cell">Documents executed</th><th className="hidden text-right font-medium sm:table-cell">Gaps</th><th className="hidden text-right font-medium sm:table-cell">Issues</th><th className="hidden pl-3 font-medium sm:table-cell">List drafted</th></tr></thead>
             <tbody className="divide-y divide-gray-100">
               {[...visible.map((m) => m.id), GROUP].map((k) => {
-                const s = summary(k), r = lastRun(k);
+                const s = summary(k), r = lastRun(k), ds = docSummary(k);
                 return (
                   <tr key={k} onClick={() => setSel(k)} className={`cursor-pointer hover:bg-gray-50 ${k === current ? "bg-brand-50" : ""}`}>
                     <td className="py-1.5 font-medium">{name(k)}</td>
@@ -96,6 +111,9 @@ export default function AuditPage() {
                     <td className="hidden text-right tabular-nums sm:table-cell">{s.n ? `${pct(s.checked, s.n)}%` : ""}</td>
                     <td className="hidden text-right tabular-nums sm:table-cell">{s.n ? `${pct(s.saved, s.n)}%` : ""}</td>
                     <td className={`text-right tabular-nums ${s.open ? "font-semibold text-amber-700" : ""}`}>{s.n ? s.open : ""}</td>
+                    <td className="hidden text-right tabular-nums md:table-cell">{ds.docs ? `${ds.executed} of ${ds.docs}` : ""}</td>
+                    <td className={`hidden text-right tabular-nums sm:table-cell ${ds.gaps ? "text-red-700" : ""}`}>{ds.docs ? ds.gaps : ""}</td>
+                    <td className={`hidden text-right tabular-nums sm:table-cell ${ds.issues ? "text-amber-700" : ""}`}>{ds.docs ? ds.issues : ""}</td>
                     <td className="hidden pl-3 text-xs text-gray-500 sm:table-cell">{r ? (r.status === "done" ? d(r.finished_at) : r.status === "failed" ? "failed" : r.status === "running" ? "researching…" : "queued") : "not yet"}</td>
                   </tr>
                 );
@@ -106,12 +124,21 @@ export default function AuditPage() {
         {msg && <p className="mt-2 text-xs text-gray-600">{msg}</p>}
       </Section>
 
-      <Section title={name(current)} action={
+      <Section title={name(current)} action={tab !== "law" ? undefined :
         <div className="flex flex-wrap gap-2">
           {admin && <button disabled={busy || run?.status === "queued" || run?.status === "running"} onClick={() => post({ queue: current }, "Queued: the Hub researches it in the next few minutes (about 5-10 minutes)")} className="btn-ghost text-xs">{rowsFor(current).length ? "Refresh from the law" : "Draft this market's checklist"}</button>}
           {admin && rowsFor(current).length > 0 && <button disabled={busy} onClick={() => post({ match: current }, "Looking for the saved copies in SharePoint - suggestions appear within a minute or two")} className="btn-ghost text-xs">Find saved copies</button>}
         </div>}>
-        {run && run.status !== "done" && <p className={`mb-2 rounded px-2 py-1 text-xs ${run.status === "failed" ? "bg-red-50 text-red-800" : "bg-sky-50 text-sky-800"}`}>{run.status === "failed" ? `The last research run failed: ${run.error ?? ""}` : run.status === "running" ? "Researching this market's requirements now…" : "Queued for research."}</p>}
+        <div className="mb-3 flex flex-wrap gap-1 border-b border-gray-200 text-sm">
+          {([["law", "Law & lodgements"], ["documents", "Documents"], ["setup", "Advisers & systems"]] as const).map(([v, l]) => (
+            <button key={v} onClick={() => setTab(v)} className={`-mb-px border-b-2 px-3 py-1.5 ${tab === v ? "border-brand-600 font-medium text-gray-900" : "border-transparent text-gray-500 hover:text-gray-800"}`}>{l}</button>
+          ))}
+        </div>
+        {tab !== "law" ? (
+          <AuditRecords section={tab} marketId={current === GROUP ? null : current} recs={recsFor(current)} review={(recReviews ?? []).find((r) => key(r.market_id) === current)}
+            canWrite={canWrite} admin={admin} onChange={() => invalidate("audit_records")} />
+        ) : <>
+        {run && run.status !== "done" &&<p className={`mb-2 rounded px-2 py-1 text-xs ${run.status === "failed" ? "bg-red-50 text-red-800" : "bg-sky-50 text-sky-800"}`}>{run.status === "failed" ? `The last research run failed: ${run.error ?? ""}` : run.status === "running" ? "Researching this market's requirements now…" : "Queued for research."}</p>}
         <div className="mb-3 flex gap-1 text-xs">
           {(["outstanding", "all", "na"] as const).map((v) => <button key={v} onClick={() => setShow(v)} className={`rounded px-2 py-1 ${show === v ? "bg-gray-900 text-white" : "bg-gray-100"}`}>{v === "outstanding" ? "Outstanding" : v === "all" ? "Everything" : "Not applicable"}</button>)}
         </div>
@@ -128,6 +155,7 @@ export default function AuditPage() {
           </div>
         )}
         {canWrite && <AddItem marketId={current === GROUP ? null : current} onAdd={(b) => post({ add: b }, "Added")} />}
+        </>}
       </Section>
     </div>
   );
