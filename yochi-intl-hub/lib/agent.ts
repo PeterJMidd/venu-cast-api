@@ -511,11 +511,11 @@ async function readDocument(driveId: string, itemId: string, question: string, s
   if (buf.length > MAX_PDF_BYTES) throw new Error(`${m.name} is too large to read in full (${Math.round(buf.length / 1e6)} MB)`);
   sources.push({ kind: "sharepoint", title: m.name, url: m.webUrl });
 
-  const client = claude("agent");
+  const client = claude("docread");
   const res = await client.beta.messages.create({
-    model: MODEL,
+    model: modelFor("docread"),
     max_tokens: 8000,
-    ...fallbackFor(modelFor("agent")),
+    ...fallbackFor(modelFor("docread")),
     output_config: { effort: "low" },
     messages: [{
       role: "user",
