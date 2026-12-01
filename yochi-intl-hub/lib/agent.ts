@@ -236,40 +236,52 @@ export type ToolCtx = {
   visibleMarkets: string[]; isAdmin: boolean; marketCode: string | null; sources: Source[];
 };
 
-export async function agentLoop(task: string, mode: string, ctx: ToolCtx, steps: { tool: string; input: unknown }[], db: Db, opts: { maxTokens?: number; model?: string; job?: string } = {}): Promise<string> {
+export async function agentLoop(task: string, mode: string, ctx: ToolCtx, steps: { tool: string; input: unknown }[], db: Db, opts: { maxTokens?: number; model?: string; job?: string; effort?: "low" | "medium" | "high" } = {}): Promise<string> {
   const model = opts.model ?? MODEL;
   const sources = ctx.sources;
     const client = claude(opts.job ?? "agent");
     const lakeUrl = process.env.YOCHI_LAKE_MCP_URL;
     const lakeToken = (process.env.YOCHI_LAKE_AUTH ?? "").replace(/^Bearer\s+/i, "");
-    const tools: Anthropic.Beta.BetaToolUnion[] = [
+    // the data lake (MCP) is optional: if its server errors before the agent has used it, the run carries on without it
+    let lake = !!(lakeUrl && lakeToken);
+    const toolsNow = (): Anthropic.Beta.BetaToolUnion[] => [
       ...clientTools(mode, ctx.isAdmin),
       { type: "web_search_20260209", name: "web_search", max_uses: 6 },
-      ...(lakeUrl && lakeToken ? [{ type: "mcp_toolset" as const, mcp_server_name: "yochi-lake" }] : []),
+      ...(lake ? [{ type: "mcp_toolset" as const, mcp_server_name: "yochi-lake" }] : []),
     ];
     const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: task }];
-    let finalText = "";
+    let finalText = "", nudged = false;
+    const usedLake = () => messages.some((m) => Array.isArray(m.content) && m.content.some((b) => (b as { type: string }).type === "mcp_tool_use"));
 
     for (let turn = 0; turn < MAX_TURNS; turn++) {
       // streamed, so long pages (playbooks) are not cut off by request time limits
-      const response = await client.beta.messages.stream({
+      const send = () => client.beta.messages.stream({
         model,
         max_tokens: opts.maxTokens ?? 16000,
         betas: ["mcp-client-2025-11-20", ...(fallbackFor(model).betas ?? [])],
         ...(fallbackFor(model).fallbacks ? { fallbacks: "default" as const } : {}),
         thinking: { type: "adaptive" },
-        output_config: { effort: mode === "routine" ? "medium" : "high" },
+        output_config: { effort: opts.effort ?? (mode === "routine" ? "medium" : "high") },
         system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
         // automatic caching: each step re-sends the whole conversation so far (the task plus every document and
         // search result read); the cache marker moves to the newest message, so earlier steps are read back at a
         // twentieth of the price instead of paid in full every turn
         cache_control: { type: "ephemeral" },
-        tools,
-        ...(lakeUrl && lakeToken
-          ? { mcp_servers: [{ type: "url" as const, url: lakeUrl, name: "yochi-lake", authorization_token: lakeToken }] }
+        tools: toolsNow(),
+        ...(lake
+          ? { mcp_servers: [{ type: "url" as const, url: lakeUrl!, name: "yochi-lake", authorization_token: lakeToken }] }
           : {}),
         messages,
       }).finalMessage();
+      let response;
+      try {
+        response = await send();
+      } catch (e) {
+        if (!(lake && !usedLake() && e instanceof Anthropic.APIError && /mcp_servers|yochi-lake/i.test(e.message))) throw e;
+        console.error("[agent] data lake unavailable - carrying on without it:", e.message.slice(0, 200));
+        lake = false;
+        response = await send();
+      }
 
       for (const b of response.content) {
         if (b.type === "web_search_tool_result" && Array.isArray(b.content)) {
@@ -286,6 +298,13 @@ export async function agentLoop(task: string, mode: string, ctx: ToolCtx, steps:
       const uses = response.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === "tool_use");
       if (response.stop_reason !== "tool_use" || uses.length === 0) {
         finalText = response.content.filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === "text").map((b) => b.text).join("\n").trim();
+        // the whole output allowance went on thinking and nothing was written (seen on Haiku at high effort, 1-Dec-26):
+        // ask once more for the write-up from what has been found, before giving up
+        if (response.stop_reason === "max_tokens" && finalText.length < 400 && !nudged && turn < MAX_TURNS - 1) {
+          nudged = true;
+          messages.push({ role: "user", content: "You ran out of room before writing anything. Stop researching and write your full report now from what you have already found - keep your thinking short." });
+          continue;
+        }
         if (response.stop_reason === "max_tokens") finalText += "\n\n_(cut short - ask a narrower question)_";
         break;
       }

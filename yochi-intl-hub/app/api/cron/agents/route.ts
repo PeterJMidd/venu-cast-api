@@ -6,6 +6,7 @@ import { processQueue } from "@/lib/agentqueue";
 import { processKnowledgeQueue } from "@/lib/knowledgegen";
 import { processObligationQueue } from "@/lib/obligationverify";
 import { processSourceQueue } from "@/lib/sourcesync";
+import { processAuditQueue } from "@/lib/auditchecklist";
 import { sbAdmin } from "@/lib/supabase/server";
 import { detectDone } from "@/lib/donedetect";
 import { assessRisk } from "@/lib/riskradar";
@@ -43,7 +44,8 @@ async function run(db: ReturnType<typeof sbAdmin>) {
     .eq("status", "running").lt("started_at", stale);
   // documents stuck "reviewing" for 20+ minutes were cut off: try again
   await db.from("source_files").update({ review_status: "changed" }).in("review_status", ["queued", "reviewing"]).lt("reviewed_at", stale);
-  const [n, k, v, d] = await Promise.all([processQueue(db), processKnowledgeQueue(db), processObligationQueue(db), processSourceQueue(db, 3).catch(() => 0)]);
+  const [n, k, v, d, au] = await Promise.all([processQueue(db), processKnowledgeQueue(db), processObligationQueue(db), processSourceQueue(db, 3).catch(() => 0),
+    processAuditQueue(db).catch((e) => ({ error: String(e) }))]);
   // every half hour: tasks with new evidence -> done? (closes the clear ones, asks about the rest)
   const done = new Date().getUTCMinutes() % 30 < 5 ? await detectDone(db, { limit: 16 }).catch((e) => ({ error: String(e) })) : null;
   // from 5am Melbourne: rate the delivery risk of tasks due in the next three weeks, 24 a tick, each once a day
@@ -52,5 +54,5 @@ async function run(db: ReturnType<typeof sbAdmin>) {
   const risk = hour >= 5 ? await assessRisk(db, { limit: 24 }).catch((e) => ({ error: String(e) })) : null;
   // hourly: today's snapshot of the key numbers (Trends page, week-on-week in the 7am update)
   const metrics = new Date().getUTCMinutes() < 5 ? await snapshotMetrics(db).catch((e) => ({ error: String(e) })) : null;
-  return { ran: n, playbooks: k, compliance_checks: v, documents: d, done, risk, metrics };
+  return { ran: n, playbooks: k, compliance_checks: v, documents: d, audit_checklists: au, done, risk, metrics };
 }

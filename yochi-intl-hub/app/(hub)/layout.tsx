@@ -24,6 +24,7 @@ const NAV = [
   { href: "/workload", label: "Workload" },
   { href: "/trends", label: "Trends" },
   { href: "/registers", label: "Registers" },
+  { href: "/audit", label: "Audit checklist" },
   { href: "/calendar", label: "Calendar" },
   { href: "/fees", label: "Fees" },
   { href: "/recharges", label: "Recharges" },
