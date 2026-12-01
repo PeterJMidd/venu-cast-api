@@ -21,6 +21,7 @@ const MODELS: Record<string, string> = {
   feeverify: HAIKU, filingfind: HAIKU, whtfind: HAIKU, lateinterest: HAIKU,   // turning research notes into rows
   firmsuggest: HAIKU, xeromatch: HAIKU, proposaltriage: HAIKU, proposalmerge: HAIKU, docfold: HAIKU,   // matching and de-duplicating
   auditmatch: HAIKU,                       // audit checklist: which SharePoint file is the saved copy
+  docread: HAIKU,                          // read_document: answering one question from one PDF/Office file (agent tool)
   // Sonnet: writing and judgement
   agent: SONNET, agentbatch: SONNET,       // task plans and "Do it" (one task or a batch), Ask the Hub, playbooks
   sourcesync: SONNET, sourcetracker: SONNET,   // full review of a relevant document; the signed agreements tracker
@@ -163,7 +164,7 @@ export function spendByDay(rows: Pick<UsageRow, "at" | "cost_usd">[]) {
 }
 // what each metered job is, in the Hub's words (AI spend page, 7am update)
 export const JOB_LABEL: Record<string, string> = {
-  agent: "Task agent (Do it, plans, Ask, playbooks)", agentbatch: "Task agent batches", research: "Research look-ups", auditchecklist: "Audit checklist drafting", auditmatch: "Audit evidence matching", sourcetracker: "Agreements tracker review", emailscan: "Email triage", sourcesync: "Document reviews", sourcecheck: "Document first pass",
+  agent: "Task agent (Do it, plans, Ask, playbooks)", agentbatch: "Task agent batches", research: "Research look-ups", auditchecklist: "Audit checklist drafting", auditmatch: "Audit evidence matching", docread: "Document reading", sourcetracker: "Agreements tracker review", emailscan: "Email triage", sourcesync: "Document reviews", sourcecheck: "Document first pass",
   riskradar: "Delivery-risk ratings", donedetect: "Done detection", recommend: "Recommendations", hygiene: "Task tidy-ups", workload: "Workload balancing",
   proposalmerge: "Folding repeat proposals", proposaltriage: "Stale-proposal check", docfold: "Folding document findings", waits: "Chase drafts",
   learning: "Learning loop", briefing: "Monday briefing", execupdate: "7am update", obligationverify: "Compliance-date checks", feeverify: "Fee checks",
