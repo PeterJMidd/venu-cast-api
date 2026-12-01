@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { sb } from "@/lib/supabase/client";
 import { must, useInvalidate, useMe } from "@/lib/hooks";
 import { renderMarkdown } from "@/lib/markdown";
+import { composeLink, copyDraftBody } from "@/lib/compose";
 import type { Action } from "@/lib/types";
 
 type Run = { id: string; mode: string; question: string | null; status: string; output: string | null; error: string | null;
@@ -138,10 +139,8 @@ export function DraftCard({ d, canEdit }: { d: Draft; canEdit: boolean }) {
   const invalidate = useInvalidate();
   const [show, setShow] = useState(false);
   // Outlook on the web opens a NEW pre-filled message; the person sends it.
-  const compose = "https://outlook.office.com/mail/deeplink/compose?" + new URLSearchParams({
-    ...(d.to_addresses ? { to: d.to_addresses } : {}), ...(d.cc_addresses ? { cc: d.cc_addresses } : {}),
-    subject: d.subject, body: d.body,
-  }).toString().replace(/\+/g, "%20");
+  // A long body is left out of the link (Microsoft sign-in rejects long links) and copied to the clipboard instead.
+  const compose = composeLink(d);
   async function mark(status: "used" | "discarded") {
     await must(sb().from("email_drafts").update({ status }).eq("id", d.id));
     invalidate("email_drafts");
@@ -153,7 +152,8 @@ export function DraftCard({ d, canEdit }: { d: Draft; canEdit: boolean }) {
       {show && <pre className="mt-1 whitespace-pre-wrap font-sans text-gray-800">{d.body}</pre>}
       <div className="mt-1 flex flex-wrap gap-2">
         <button onClick={() => setShow(!show)} className="text-brand-700 underline">{show ? "Hide" : "Read"}</button>
-        <a href={compose} target="_blank" rel="noreferrer" onClick={() => canEdit && mark("used")} className="text-brand-700 underline">Open in Outlook</a>
+        <a href={compose.url} target="_blank" rel="noreferrer" onClick={() => { copyDraftBody(d); if (canEdit) mark("used"); }} className="text-brand-700 underline">Open in Outlook</a>
+        {compose.pasted && <span className="text-gray-500">(long draft: text copied - paste it in)</span>}
         <button onClick={() => navigator.clipboard.writeText(`Subject: ${d.subject}\n\n${d.body}`)} className="text-brand-700 underline">Copy</button>
         {canEdit && <button onClick={() => mark("discarded")} className="text-gray-400 underline">Discard</button>}
       </div>
